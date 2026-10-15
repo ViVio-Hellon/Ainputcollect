@@ -1,0 +1,18 @@
+# Python のキャッシュ（通常はローカル領域へ向けるので作られないが、念のため）
+__pycache__/
+*.py[cod]
+
+# 実データ（担当者名などを含む）。試験は tests/_xlsx_factory.py で作ったものを使う。
+# 実データで試すときは AINPUT_SAMPLE_DIR に置き場所を指定する（リポジトリには入れない）
+samples/
+*.xlsx
+!tests/fixtures/*.xlsx
+
+# 書き出した CSV・スクリーンショット
+*.csv
+test-results/
+
+# OS / エディタ
+.DS_Store
+Thumbs.db
+*.log

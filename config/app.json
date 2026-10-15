@@ -1,0 +1,19 @@
+{
+  "app_id": "nlm.ainput-collect",
+  "display_name": "アイカス実績照会",
+  "version": "1.0.0",
+  "monitor_level": 1,
+
+  "local_dir_name": "AinputCollect",
+
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8733,
+    "port_retry": 3
+  },
+
+  "monitoring": {
+    "health_poll_seconds": 15,
+    "job_poll_ms": 400
+  }
+}

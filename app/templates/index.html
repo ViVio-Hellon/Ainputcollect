@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{display_name}}</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<!--BOOT-->
+</head>
+<body>
+<header class="appbar">
+  <div class="appbar-name">
+    <b>{{display_name}}</b>
+    <span class="appbar-ver">{{version}}</span>
+  </div>
+  <div class="appbar-state" id="loaded-state" aria-live="polite">
+    <span class="chip chip-muted">まだ取り込んでいません</span>
+  </div>
+  <button type="button" class="btn btn-quiet appbar-quit" id="quit">終了</button>
+</header>
+
+<div class="band band-bad" id="offline" hidden>
+  <span id="offline-text">アプリ（Python）に接続できません。</span>
+  <button type="button" class="btn btn-small" id="reload">画面を読み込み直す</button>
+</div>
+<div class="band band-warn" id="stale" hidden>
+  <span id="stale-text"></span>
+  <button type="button" class="btn btn-small" id="recollect">取り込み直す</button>
+</div>
+
+<nav class="tabs" role="tablist" aria-label="画面">
+  <button type="button" role="tab" id="tab-collect" aria-controls="panel-collect" aria-selected="true">取込</button>
+  <button type="button" role="tab" id="tab-cancels" aria-controls="panel-cancels" aria-selected="false">キャンセル一覧 <span class="badge" id="cancel-badge" hidden></span></button>
+  <button type="button" role="tab" id="tab-lot" aria-controls="panel-lot" aria-selected="false">ロット履歴</button>
+</nav>
+
+<main>
+  <!-- 取込 -->
+  <section class="panel" id="panel-collect" role="tabpanel" aria-labelledby="tab-collect">
+    <div class="card">
+      <form class="row" id="collect-form" autocomplete="off">
+        <label for="yyyymm" class="label">年月</label>
+        <input id="yyyymm" name="yyyymm" class="input input-month" inputmode="numeric" maxlength="6"
+               placeholder="202401" pattern="\d{6}" aria-describedby="yyyymm-hint">
+        <button type="submit" class="btn btn-primary" id="collect-btn">取り込む</button>
+      </form>
+      <p class="hint" id="yyyymm-hint">西暦4桁と月2桁（例: 202401）。ファイル名の日付で選びます。202407 なら 20240701〜20240731 のファイル（記録はおおよそ 06/30 07時〜07/30 07時）です。</p>
+      <div class="progress" id="progress" hidden>
+        <div class="progress-head"><span id="progress-text">準備しています</span><span class="mono" id="progress-time"></span></div>
+        <div class="progress-bar"><i id="progress-bar"></i></div>
+      </div>
+      <div class="notice" id="collect-result" hidden></div>
+    </div>
+
+    <div class="card" id="days-card" hidden>
+      <h2 class="card-title">日ごとの内訳 <span class="muted" id="days-summary"></span></h2>
+      <div class="table-wrap">
+        <table class="grid" id="days-table">
+          <thead><tr><th>ファイル</th><th>シート名</th><th class="num">行</th><th class="num">ﾄｳﾛｸ</th><th class="num">続き行</th><th class="num">ｷｬﾝｾﾙ</th><th>記録の期間</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">置き場所</h2>
+      <dl class="facts" id="settings">
+        <div><dt>元フォルダ（読むだけ）</dt><dd class="mono" id="set-source">—</dd></div>
+        <div><dt>対象ファイル</dt><dd class="mono" id="set-pattern">—</dd></div>
+        <div><dt>CSV の保存先</dt><dd class="mono" id="set-export">—</dd></div>
+      </dl>
+      <p class="hint">置き場所は config/ainput.json で変えます。共有フォルダーには書き込みません。</p>
+    </div>
+  </section>
+
+  <!-- キャンセル一覧 -->
+  <section class="panel" id="panel-cancels" role="tabpanel" aria-labelledby="tab-cancels" hidden>
+    <div class="toolbar">
+      <label for="cancel-lot" class="label">ロットNO</label>
+      <input id="cancel-lot" class="input input-lot" list="cancel-lots" autocomplete="off" spellcheck="false"
+             inputmode="url" autocapitalize="characters" maxlength="20" placeholder="一覧から選ぶか入力">
+      <datalist id="cancel-lots"></datalist>
+      <span class="muted" id="cancel-count"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="cancel-csv">CSVに保存</button>
+      <button type="button" class="btn btn-quiet" id="cancel-folder">保存先を開く</button>
+    </div>
+    <div class="empty" id="cancel-empty" hidden></div>
+    <div class="split" id="cancel-main" hidden>
+      <div class="card card-tight">
+        <div class="table-wrap table-tall">
+          <table class="grid grid-pick" id="cancel-list">
+            <thead><tr><th>年月日</th><th>時分秒</th><th>ロットNO</th><th>検査NO</th><th>端末ID</th><th>担当者</th><th>理由</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card" id="detail">
+        <h2 class="card-title">詳細 <span class="muted" id="detail-where"></span></h2>
+        <div class="notice notice-warn" id="detail-missing" hidden></div>
+        <div id="detail-body"></div>
+      </div>
+    </div>
+    <details class="card" id="cancel-full" hidden>
+      <summary>格納シートと同じ表（107列）</summary>
+      <div class="table-wrap table-tall"><table class="grid grid-sheet" id="cancel-table"></table></div>
+    </details>
+  </section>
+
+  <!-- ロット履歴 -->
+  <section class="panel" id="panel-lot" role="tabpanel" aria-labelledby="tab-lot" hidden>
+    <form class="toolbar" id="lot-form" autocomplete="off">
+      <label for="lot-no" class="label">ロットNO</label>
+      <input id="lot-no" class="input input-lot" spellcheck="false" inputmode="url" autocapitalize="characters"
+             maxlength="20" placeholder="例 H6082A0">
+      <button type="submit" class="btn btn-primary">探す</button>
+      <span class="muted" id="lot-summary"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="lot-csv" disabled>CSVに保存</button>
+      <button type="button" class="btn btn-quiet" id="lot-folder">保存先を開く</button>
+    </form>
+    <div class="empty" id="lot-empty">ロットNOを入れて「探す」を押すと、取り込んだ月の全部の日から、登録・キャンセル・2梱包目以降の行を新しい順に並べます。</div>
+    <div class="card card-tight" id="lot-result" hidden>
+      <div class="table-wrap table-tall"><table class="grid grid-sheet" id="lot-table"></table></div>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
