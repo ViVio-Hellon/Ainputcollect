@@ -6,7 +6,7 @@ from pathlib import Path
 from app.models import columns as C
 from app.services import collect, lot_history
 from tests import _xlsx_factory as F
-from tests._month import make_month
+from tests._month import make_month, make_real_pattern
 from tests.test_collect import settings_for
 
 
@@ -78,6 +78,20 @@ class ロット履歴(unittest.TestCase):
         self.assertEqual(C.CONTINUATION_LOT, "       ")
         rows = self.search("B000002").table()
         self.assertEqual(len(rows), 1)
+
+
+
+class 実データと同じ並び(unittest.TestCase):
+    """20261001 の L7033R0: 登録 02:28:10 → キャンセル 02:31:53 → 登録し直し 02:32:11"""
+
+    def test_新しい順_VBAは並べ替えが効かず古い順だった(self):
+        result = collect.run("202610", settings=settings_for(make_real_pattern(Path(tempfile.mkdtemp()))))
+        rows = lot_history.search(result, "L7033R0").table()
+        self.assertEqual([(r["values"][1], r["values"][-1]) for r in rows],
+                         [("ﾄｳﾛｸ", "02:32:11"), ("ｷｬﾝｾﾙ", "02:31:53"), ("ﾄｳﾛｸ", "02:28:10")])
+        # VBA は不良BOX1（84・85列）で比べるが、3行とも空白なので入れ替えが起きず、
+        # Find で見つけた順（古い順）のまま出ていた。Q1 で新しい順に直すと決めた
+        self.assertTrue(all(r["parent"] for r in rows))
 
 
 if __name__ == "__main__":

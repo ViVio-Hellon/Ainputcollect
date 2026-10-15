@@ -4,7 +4,8 @@
 
     AINPUT_SAMPLE_DIR=C:\\samples python -m unittest tests.test_real_samples -v
 
-2024/06/30〜08/03 の10ファイル（受け取ったサンプル）で数を固定してある。
+2024/06/30〜08/03 の10ファイルと、2026/10/01・10/14 の2ファイル（キャンセル行を含む）で
+数を固定してある。実データには担当者名が入るので、ここには書かない。
 """
 import os
 import unittest
@@ -44,6 +45,40 @@ class 実データ(unittest.TestCase):
     def test_00時台の時刻(self):
         rows = lot_history.search(self.july, "N615A52").table()
         self.assertEqual(rows[0]["values"][-2:], ["2024.07.02", "00:03:50"])
+
+
+
+HAS_2026 = SAMPLE_DIR and all((Path(SAMPLE_DIR) / f"Aインプット履歴一覧_{d}.xlsx").is_file()
+                              for d in ("20261001", "20261014"))
+
+
+@unittest.skipUnless(HAS_2026, "2026/10 の実データが無いので流さない")
+class 実データ_キャンセルあり(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.settings = settings_for(Path(SAMPLE_DIR))
+        cls.october = collect.run("202610", settings=cls.settings)
+
+    def test_件数とシート名(self):
+        days = self.october.days
+        self.assertEqual([d.sheet_name for d in days], ["0260930_0072114", "0261013_0071342"])
+        self.assertEqual([(d.registrations, d.continuations, d.cancels) for d in days],
+                         [(79, 102, 1), (65, 69, 0)])
+
+    def test_キャンセル一覧と詳細(self):
+        from app.services import cancels
+        rows = cancels.extract(self.october, self.settings.cancel_text).rows
+        self.assertEqual([(r.lot, r.row_no) for r in rows], [("L7033R0", 176)])
+        row = rows[0].to_json()
+        self.assertEqual((row["date"], row["time"]), ("2026/10/01", "02:31:53"))
+        v = {f["label"]: f["value"] for g in rows[0].detail for f in g["fields"]}
+        self.assertEqual((v["検番"], v["引当"], v["重量"], v["厚1"], v["厚2"], v["巾2"]),
+                         ("N690996", "60918030", "6574.0", "0.297", "0.302", "1260.0"))
+        self.assertTrue(v["担当者"])
+
+    def test_ロット履歴は新しい順(self):
+        rows = lot_history.search(self.october, "L7033R0").table()
+        self.assertEqual([r["values"][-1] for r in rows], ["02:32:11", "02:31:53", "02:28:10"])
 
 
 if __name__ == "__main__":

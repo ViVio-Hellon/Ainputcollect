@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from app.services import cancels, collect, detail
-from tests._month import make_month
+from tests._month import make_month, make_real_pattern
 from tests.test_collect import settings_for
 
 
@@ -78,6 +78,36 @@ class 詳細30項目(unittest.TestCase):
 
     def test_外寸が空白なら空欄(self):
         self.assertEqual((self.values["外寸高さ"], self.values["外寸巾"], self.values["外寸丈"]), ("", "", ""))
+
+
+
+class 実データと同じ並び(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        settings = settings_for(make_real_pattern(Path(tempfile.mkdtemp())))
+        cls.result = collect.run("202610", settings=settings)
+        cls.list = cancels.extract(cls.result, settings.cancel_text)
+
+    def test_キャンセル行だけが一覧に入る_理由付きの登録し直しは入らない(self):
+        # VBA と同じく、判定は B列が ｷｬﾝｾﾙ と一致するかだけ
+        self.assertEqual([(r.lot, r.row_no) for r in self.list.rows], [("L7033R0", 7)])
+
+    def test_詳細30項目(self):
+        v = {f["label"]: f["value"] for g in self.list.rows[0].detail for f in g["fields"]}
+        self.assertEqual((v["時間"], v["端末ID"], v["キャンセル理由"]), ("2026/10/01", "ID", "ｺﾝﾎﾟｳｶ"))
+        self.assertEqual((v["検番"], v["引当"], v["検査法"], v["引当コード"]), ("N690996", "60918030", "S", "0"))
+        self.assertEqual((v["梱包NO"], v["梱包コード"], v["数"], v["包み"], v["重量"]), ("1", "99999", "1", "0", "6574.0"))
+        self.assertEqual((v["厚1"], v["巾1"], v["丈1"], v["厚2"], v["巾2"], v["丈2"]),
+                         ("0.297", "1260.0", "", "0.302", "1260.0", ""))
+        self.assertEqual((v["積み合せ"], v["EXケース"], v["外寸高さ"]), ("", "", ""))
+
+    def test_末尾に空白の付いたｷｬﾝｾﾙは一致しない_VBAと同じ完全一致(self):
+        row = self.result.days[0].sheet.rows[7]
+        row[1] = "ｷｬﾝｾﾙ "
+        try:
+            self.assertEqual(cancels.extract(self.result, "ｷｬﾝｾﾙ").rows, [])
+        finally:
+            row[1] = "ｷｬﾝｾﾙ"
 
 
 if __name__ == "__main__":
