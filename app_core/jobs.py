@@ -7,6 +7,8 @@ python-web-tools の `packaging_tool/jobs.py` をそのまま持ってきた。
 - いま走っているものと、最近終わったものを覚えておく
 - 同時に2つ走らせない（2つ目は `JobBusy` → 画面には 409）
 - 状態を `cache/jobs.json` に残す。落ちる前に「実行中」だったものは「中断」に倒す
+- 終わったこと（できた・止めた・思わぬエラー）を出来事の記録へ残す。始めた画面（タブ）の
+  様子を引き継ぐので、なぜなぜシートの経過に「取込を始める → 取込を止めました」が並ぶ
 """
 from __future__ import annotations
 
@@ -19,7 +21,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import app_config, logging_utils
+from . import app_config, event_log, logging_utils
+from . import event_rules as rule
 from .logging_utils import get_logger
 
 log = get_logger("jobs")
@@ -166,16 +169,20 @@ class JobRegistry:
         # **どの操作から始まったか**を持たせる。処理は別のスレッドで走るので、
         # 操作番号は引き継がれない ── 処理の行には処理の番号を付け、
         # 始めた操作の番号は1行目に残す
-        parent = (logging_utils.current_operation() or {}).get("id", "")
+        parent_ctx = dict(logging_utils.current_operation() or {})
+        parent = parent_ctx.get("id", "")
         log.info("開始: %s (%s) id=%s%s", label, kind, job.id,
                  f" 始めた操作 [{parent}]" if parent else "")
-        threading.Thread(target=self._run, args=(job, work),
+        threading.Thread(target=self._run, args=(job, work, parent_ctx),
                          name=f"job-{kind}", daemon=True).start()
         return job
 
-    def _run(self, job: Job, work) -> None:
-        token = logging_utils.begin_operation(
-            {"id": job.id[:6], "job": job.label, "kind": job.kind})
+    def _run(self, job: Job, work, parent_ctx: Optional[dict] = None) -> None:
+        # 画面・タブは始めた要求のものを引き継ぐ（出来事の記録の経過に並べるため）
+        ctx = {k: v for k, v in (parent_ctx or {}).items() if k in ("screen", "tab", "request")}
+        ctx.update({"id": job.id[:6], "job": job.label, "kind": job.kind,
+                    "action": f"job {job.kind}"})
+        token = logging_utils.begin_operation(ctx)
         try:
             self._run_inner(job, work)
         finally:
@@ -187,12 +194,23 @@ class JobRegistry:
                           self._progress(job, pct, message, ok))
         except Exception as exc:                  # noqa: BLE001 - 画面に出して続ける
             # 画面に出す文にも**エラー番号**を付ける。番号を聞けば
-            # エラー記録(トレースバック・直前の動き)にたどり着ける
-            ref = logging_utils.new_error_ref()
-            log.exception("失敗: %s id=%s", job.label, job.id, extra={"ref": ref})
+            # 出来事の記録（なぜなぜシート・トレースバック・経過）にたどり着ける
+            from datetime import datetime
+            now = datetime.now()
+            ref = rule.new_id(rule.KIND_ERROR, now)
+            try:
+                fields = event_log.base_fields()
+                fields.update(event_log.describe_exception(exc))
+                event_log.record(rule.make(
+                    rule.KIND_ERROR, at=now, id=ref, label=f"{job.label}の途中",
+                    message=f"{job.label}の途中で思わぬエラーが起きました（エラー番号 {ref}）",
+                    logger=log.name, **fields))
+            except Exception:  # noqa: BLE001 - 記録で止めない
+                pass
+            log.exception("失敗: %s id=%s", job.label, job.id, extra={"event_id": ref})
             self._finish(job, STATE_FAILED, ok=False, summary="",
-                         error=f"{exc}(エラー番号 {ref})",
-                         mark_last_step_failed=True)
+                         error=f"{exc}（エラー番号 {ref}）",
+                         mark_last_step_failed=True, recorded=True)
         else:
             summary = (result.summary() if hasattr(result, "summary")
                        else ("" if result is None else str(result)))
@@ -235,7 +253,7 @@ class JobRegistry:
 
     def _finish(self, job: Job, state: str, *, ok: bool,
                 summary: str, error: str,
-                mark_last_step_failed: bool = False) -> None:
+                mark_last_step_failed: bool = False, recorded: bool = False) -> None:
         with self._lock:
             job.state = state
             job.ok = ok
@@ -264,6 +282,15 @@ class JobRegistry:
             self._persist()
         log.info("終了: %s id=%s state=%s %.1f秒",
                  job.label, job.id, state, job.elapsed_sec)
+        if not recorded:
+            try:
+                # できた → 記録 / 業務として止めた（元フォルダに届かない など）→ 断り
+                event_log.note(summary or error or "",
+                               kind=rule.KIND_INFO if ok else rule.KIND_REFUSED,
+                               label=f"{job.label}が終わりました" if ok else f"{job.label}を止めました",
+                               ms=int(job.elapsed_sec * 1000))
+            except Exception:  # noqa: BLE001 - 記録で止めない
+                pass
 
     # --------------------------------------------------------------
     # 保存と復元

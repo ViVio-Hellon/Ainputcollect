@@ -309,10 +309,13 @@ def request_shutdown(port: int, token: str) -> bool:
 # ポート
 # ------------------------------------------------------------------
 def is_port_free(port: int) -> bool:
-    """そのポートで待ち受けを始められるか。SO_REUSEADDR は付けない。"""
+    """そのポートで待ち受けを始められるか。server.py の待ち受けと同じ付け方で試す
+    （Windows は SO_EXCLUSIVEADDRUSE。Linux などは TIME_WAIT だけ越える SO_REUSEADDR）。"""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name == "posix":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((app_config.host(), port))
         except OSError:

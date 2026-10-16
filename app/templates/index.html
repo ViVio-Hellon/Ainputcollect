@@ -32,6 +32,8 @@
   <button type="button" role="tab" id="tab-collect" aria-controls="panel-collect" aria-selected="true">取込</button>
   <button type="button" role="tab" id="tab-cancels" aria-controls="panel-cancels" aria-selected="false">キャンセル一覧 <span class="badge" id="cancel-badge" hidden></span></button>
   <button type="button" role="tab" id="tab-lot" aria-controls="panel-lot" aria-selected="false">ロット履歴</button>
+  <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">設定</button>
+  <button type="button" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false">ログ <span class="badge badge-bad" id="log-badge" hidden></span></button>
 </nav>
 
 <main>
@@ -68,8 +70,9 @@
         <div><dt>元フォルダ（読むだけ）</dt><dd class="mono" id="set-source">—</dd></div>
         <div><dt>対象ファイル</dt><dd class="mono" id="set-pattern">—</dd></div>
         <div><dt>CSV の保存先</dt><dd class="mono" id="set-export">—</dd></div>
+        <div><dt>ログの置き場所</dt><dd class="mono" id="set-log">—</dd></div>
       </dl>
-      <p class="hint">置き場所は config/ainput.json で変えます。共有フォルダーには書き込みません。</p>
+      <p class="hint">置き場所は「設定」で変えます（この端末だけに効きます）。元フォルダーには書き込みません。</p>
     </div>
   </section>
 
@@ -122,6 +125,91 @@
     <div class="empty" id="lot-empty">ロットNOを入れて「探す」を押すと、取り込んだ月の全部の日から、登録・キャンセル・2梱包目以降の行を新しい順に並べます。</div>
     <div class="card card-tight" id="lot-result" hidden>
       <div class="table-wrap table-tall"><table class="grid grid-sheet" id="lot-table"></table></div>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div class="card">
+      <h2 class="card-title">置き場所</h2>
+      <p class="hint">空にすると既定（config/ainput.json の値・この端末の既定）を使います。「参照…」でフォルダーを選ぶ画面を出せます。エクスプローラーの「パスのコピー」を貼り付けてもかまいません（引用符は取ります）。</p>
+      <div class="notice notice-warn" id="log-status" hidden></div>
+      <div class="places" id="places"></div>
+      <div class="row place-actions">
+        <button type="button" class="btn" id="settings-check">確かめる</button>
+        <button type="button" class="btn btn-primary" id="settings-save">保存</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-quiet" id="settings-reset">既定に戻す</button>
+      </div>
+      <p class="hint">この設定は、この端末のこの利用者だけに効きます: <span class="mono" id="settings-file"></span><br>
+        ログの置き場所に共有フォルダーを指すと、どの端末で起きたことも「ログ」の1つの一覧で見られます（ファイルは端末ごとに分けて書きます）。
+        届かないときは、この端末へ書いて5分ごとに試し直します。細かい動きの記録（ainput_日付.log）はこの端末に残します。</p>
+    </div>
+  </section>
+
+  <!-- ログ -->
+  <section class="panel" id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+    <div class="toolbar">
+      <label class="label" for="log-start">期間</label>
+      <input type="date" class="input" id="log-start"><span>〜</span><input type="date" class="input" id="log-end">
+      <label class="label" for="log-scope">見る範囲</label>
+      <select class="input" id="log-scope"><option value="errors">エラーだけ</option><option value="problems">エラー・警告・断り</option><option value="all">操作・記録も全部</option></select>
+      <label class="label" for="log-terminal">端末</label>
+      <select class="input" id="log-terminal"><option value="">全部の端末</option></select>
+      <input class="input" id="log-q" placeholder="ことば・番号で絞る" spellcheck="false">
+      <button type="button" class="btn" id="log-reload">読み直す</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="log-csv">CSVに書き出す</button>
+      <button type="button" class="btn btn-quiet" id="log-open">置き場所を開く</button>
+    </div>
+    <div class="card">
+      <div class="row">
+        <span class="muted">ログの置き場所: <span class="mono" id="log-dir"></span></span>
+        <span class="spacer"></span>
+        <form class="row" id="log-goto" autocomplete="off">
+          <label class="label" for="log-id">番号で開く</label>
+          <input class="input" id="log-id" placeholder="E1016-1253-7KX" spellcheck="false" maxlength="20">
+          <button type="submit" class="btn btn-small">開く</button>
+        </form>
+      </div>
+      <div class="notice notice-warn" id="log-fallback" hidden></div>
+      <p class="muted" id="log-counts"></p>
+      <div class="table-wrap table-tall">
+        <table class="grid grid-pick" id="log-table">
+          <thead><tr><th>日時</th><th>番号</th><th>種類</th><th>端末</th><th>画面</th><th>操作</th><th>何と出た</th><th>なぜなぜ</th></tr></thead>
+          <tbody id="log-rows"><tr><td colspan="8" class="muted">読み込んでいます…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="log-sheet" hidden>
+      <div class="row">
+        <h2 class="card-title">なぜなぜシート <code id="ls-id"></code></h2>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-quiet" id="ls-close">閉じる</button>
+      </div>
+      <div class="sheet-grid">
+        <section><h3 class="sheet-h">起きたこと</h3><dl class="kv" id="ls-facts"></dl></section>
+        <section><h3 class="sheet-h">直接の原因</h3><dl class="kv" id="ls-cause"></dl></section>
+        <section><h3 class="sheet-h">そのときの状態</h3><dl class="kv" id="ls-state"></dl></section>
+      </div>
+      <section><h3 class="sheet-h">それまでの経過（同じ画面の前30分・後5分。起動・終了・取込の結果も並びます）</h3><ol class="steps" id="ls-steps"></ol></section>
+      <section id="ls-input-box" hidden><h3 class="sheet-h">送った中身</h3><dl class="kv" id="ls-input"></dl></section>
+      <section id="ls-crumbs-box" hidden><h3 class="sheet-h">その前に押したもの（画面の記録）</h3><ol class="steps" id="ls-crumbs"></ol></section>
+      <details id="ls-trace-box" hidden><summary>トレースバック（開発者向け）</summary><pre class="trace" id="ls-trace"></pre></details>
+      <h3 class="sheet-h">なぜなぜ（人が書く）</h3>
+      <p class="hint" id="ls-hint"></p>
+      <ol class="whys" id="ls-whys"></ol>
+      <label class="label" for="ls-measure">対策</label>
+      <textarea class="input input-note" id="ls-measure" rows="2" maxlength="400"></textarea>
+      <div class="row">
+        <label class="label" for="ls-status">状態</label>
+        <select class="input" id="ls-status"><option value="open">未着手</option><option value="doing">対策中</option><option value="done">対策済</option></select>
+        <label class="label" for="ls-by">書いた人</label>
+        <input class="input" id="ls-by" maxlength="40">
+        <button type="button" class="btn btn-primary" id="ls-save">残す</button>
+        <span class="muted" id="ls-saved"></span>
+      </div>
     </div>
   </section>
 </main>

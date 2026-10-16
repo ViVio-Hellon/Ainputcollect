@@ -1,20 +1,19 @@
 """ログ（基盤仕様書 2.6）
 
-python-web-tools の `packaging_tool/logging_utils.py` から、後から追うための
-仕掛けをそのまま持ってきた。
+2つに分けて残す。
 
-- 出力先: `%LOCALAPPDATA%\\AinputCollect\\logs\\ainput_YYYYMMDD.log`（日が変わったら次のファイル）
-- **操作番号**: 画面からの要求1つごとに番号を振り、その間に出た行の頭に `[番号]` を付ける
-- **エラー番号**: ERROR 以上の行に番号を振り、`エラー記録_YYYYMM.jsonl` に1件1行で残す。
-  直前の動き（直近の行）とトレースバックを一緒に入れる。画面のエラー表示にも同じ番号を出す
+- **文字のログ**: `%LOCALAPPDATA%\\AinputCollect\\logs\\ainput_YYYYMMDD.log`（日が変わったら次のファイル）。
+  細かい動きを1行ずつ。この端末にだけ置く（31日で整理）。要求1つごとに番号を振り、
+  その間に出た行の頭に `[番号]` を付ける（python-web-tools の `logging_utils.py` と同じ）
+- **出来事の記録**: `event_log.py`。WARNING 以上・操作・断り・エラーを、番号付きで
+  「設定」のログの置き場所へ JSONL で残す（なぜなぜ分析に使う。画面の「ログ」で見る）。
+  文字のログの行にも同じ番号を `<E1016-1253-7KX>` の形で付けるので、両方を突き合わせられる
 
 ログを書けなくても業務は止めない。
 """
 from __future__ import annotations
 
-import collections
 import contextvars
-import json
 import logging
 import os
 import secrets
@@ -22,14 +21,13 @@ import sys
 import threading
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from . import app_config
 
 ROOT_NAME = "ainput"
 LINE_FORMAT = "%(asctime)s | %(name)s | %(levelname)s | %(op)s%(message)s"
 DATE_FORMAT = "%Y/%m/%d %H:%M:%S"
-RECENT_LINES = 40
 
 _configured = False
 _config_lock = threading.Lock()
@@ -43,10 +41,6 @@ def log_path_for(day: date) -> Path:
     return log_dir() / f"ainput_{day:%Y%m%d}.log"
 
 
-def error_path_for(when: datetime) -> Path:
-    return log_dir() / f"エラー記録_{when:%Y%m}.jsonl"
-
-
 # ------------------------------------------------------------------
 # 操作番号・エラー番号
 # ------------------------------------------------------------------
@@ -56,27 +50,6 @@ _operation: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
 
 def new_operation_id() -> str:
     return secrets.token_hex(3)
-
-
-_ref_lock = threading.Lock()
-_refs_used: "collections.OrderedDict[str, set[str]]" = collections.OrderedDict()
-
-
-def new_error_ref(now: Optional[datetime] = None) -> str:
-    """エラー番号。番号を見ただけでいつのことか分かる形（例 E261015-103200-a3）。"""
-    now = now or datetime.now()
-    stamp = f"E{now:%y%m%d-%H%M%S}"
-    with _ref_lock:
-        used = _refs_used.setdefault(stamp, set())
-        _refs_used.move_to_end(stamp)
-        while len(_refs_used) > 8:
-            _refs_used.popitem(last=False)
-        width = 1 if len(used) < 256 else 2
-        suffix = secrets.token_hex(width)
-        while suffix in used:
-            suffix = secrets.token_hex(width)
-        used.add(suffix)
-    return f"{stamp}-{suffix}"
 
 
 def begin_operation(info: dict) -> contextvars.Token:
@@ -92,77 +65,17 @@ def current_operation() -> Optional[dict]:
 
 
 class _OpFilter(logging.Filter):
-    """行に操作番号を付け、ERROR 以上にはエラー番号を振る（1度だけ振る）。"""
+    """行に要求の番号を付け、出来事として残したものにはその番号も付ける。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
         op = _operation.get()
         if not hasattr(record, "op_id"):
             record.op_id = (op or {}).get("id", "")
-        if record.levelno >= logging.ERROR and not getattr(record, "ref", ""):
-            record.ref = new_error_ref(datetime.fromtimestamp(record.created))
         head = f"[{record.op_id}] " if record.op_id else ""
-        if getattr(record, "ref", ""):
-            head += f"<{record.ref}> "
+        if getattr(record, "event_id", ""):
+            head += f"<{record.event_id}> "
         record.op = head
         return True
-
-
-# ------------------------------------------------------------------
-# 直前の動き・エラー記録
-# ------------------------------------------------------------------
-_recent: collections.deque = collections.deque(maxlen=RECENT_LINES * 2)
-_recent_lock = threading.Lock()
-
-
-class _RecentHandler(logging.Handler):
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            line = self.format(record).split("\n", 1)[0]
-        except Exception:  # noqa: BLE001 - ログで止めない
-            return
-        with _recent_lock:
-            _recent.append(line)
-
-
-def recent_lines() -> list[str]:
-    with _recent_lock:
-        return list(_recent)
-
-
-_error_lock = threading.Lock()
-
-
-class _ErrorRecordHandler(logging.Handler):
-    """ERROR 以上を `エラー記録_YYYYMM.jsonl` へ1件1行で残す。"""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            when = datetime.fromtimestamp(record.created)
-            detail = getattr(record, "detail", "") or ""
-            if record.exc_info:
-                detail = (detail + "\n" if detail else "") + \
-                    logging.Formatter().formatException(record.exc_info)
-            ref = getattr(record, "ref", "")
-            entry: dict[str, Any] = {
-                "ref": ref,
-                "at": when.strftime(DATE_FORMAT),
-                "level": record.levelname,
-                "where": record.name,
-                "message": record.getMessage(),
-                "detail": detail,
-                "operation": current_operation() or {},
-                "recent": [line for line in recent_lines() if ref not in line][-RECENT_LINES:],
-                "pc": os.environ.get("COMPUTERNAME", ""),
-                "login": os.environ.get("USERNAME", ""),
-                "version": app_config.version(),
-            }
-            path = error_path_for(when)
-            with _error_lock:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except Exception:  # noqa: BLE001 - ログで業務を止めない
-            self.handleError(record)
 
 
 class DailyFileHandler(logging.FileHandler):
@@ -205,17 +118,12 @@ def configure_logging() -> None:
 
         handlers: list[logging.Handler] = []
         try:
-            error_handler = _ErrorRecordHandler(level=logging.ERROR)
-            handlers.append(error_handler)
             file_handler = DailyFileHandler(encoding="utf-8")
             file_handler.setLevel(logging.INFO)
             file_handler.setFormatter(formatter)
             handlers.append(file_handler)
         except OSError:
             pass  # ローカル領域に書けない。start_app が理由を画面に出す
-        recent_handler = _RecentHandler(level=logging.INFO)
-        recent_handler.setFormatter(formatter)
-        handlers.append(recent_handler)
         if _has_console() and not os.environ.get("AINPUT_QUIET"):
             console = logging.StreamHandler()
             console.setLevel(logging.INFO)
@@ -225,6 +133,10 @@ def configure_logging() -> None:
             handler.addFilter(op_filter)
             root.addHandler(handler)
         _configured = True
+    # 出来事の記録（WARNING 以上を番号付きで）。ここで付けると、どこで log.warning を
+    # 書いても拾える
+    from . import event_log
+    event_log.install()
 
 
 def get_logger(name: str = "") -> logging.Logger:
@@ -233,7 +145,7 @@ def get_logger(name: str = "") -> logging.Logger:
 
 
 def cleanup_old_logs(keep_days: int = 31) -> int:
-    """古いログを消す（起動時）。エラー記録は月ごとなので13か月残す。"""
+    """古い文字のログを消す（起動時）。出来事の記録は event_log.purge が片付ける。"""
     removed = 0
     try:
         folder = log_dir()

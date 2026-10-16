@@ -102,13 +102,86 @@ def log():
     return get_logger("launcher")
 
 
+# ------------------------------------------------------------------
+# 起動・終了の記録（「接続できません」の後追いのため）
+# ------------------------------------------------------------------
+RUN_MARK = "前回の起動.json"
+
+
+def _run_mark_path() -> Path:
+    from app_core import app_config
+    return app_config.local_dir("runtime") / RUN_MARK
+
+
+def check_previous_run() -> str:
+    """前回の起動が**正しく終わったか**。終わっていなければ、その様子を返す。
+
+    起動のときに印を置き、ふつうに終わるときに「終わった」と書く。次の起動で
+    「終わった」が無ければ、強制終了・PCの電源断・Python の異常終了のどれか。
+    画面で「接続できません」と出たときに、アプリがなぜ居なかったかの手がかりになる。
+    """
+    import json
+    try:
+        mark = json.loads(_run_mark_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(mark, dict) or mark.get("ended"):
+        return ""
+    return (f"前回（{mark.get('started', '?')} に起動・PID {mark.get('pid', '?')}）は"
+            "正しく終わっていませんでした（強制終了・PCの電源断・異常終了のどれか）")
+
+
+def write_run_mark(*, ended: str = "") -> None:
+    import json
+    from datetime import datetime
+    path = _run_mark_path()
+    try:
+        mark = json.loads(path.read_text(encoding="utf-8")) if ended else {}
+    except (OSError, ValueError):
+        mark = {}
+    if not ended:
+        mark = {"pid": os.getpid(), "started": datetime.now().strftime("%Y/%m/%d %H:%M:%S")}
+    else:
+        mark.update(ended=datetime.now().strftime("%Y/%m/%d %H:%M:%S"), reason=ended)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(mark, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def install_crash_hooks() -> None:
+    """拾われなかった例外も出来事の記録へ。Python ごと落ちたときは faulthandler で残す。"""
+    import faulthandler
+    from app_core import app_config
+
+    def thread_hook(args) -> None:
+        if args.exc_type is SystemExit:
+            return
+        log().error("スレッド %s で拾われなかった例外",
+                    getattr(args.thread, "name", "?"),
+                    exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+    threading.excepthook = thread_hook
+    try:
+        folder = app_config.local_dir("logs")
+        folder.mkdir(parents=True, exist_ok=True)
+        # 開いたままにする（落ちる瞬間に書くため）。プロセスが終われば閉じる
+        stream = open(folder / "異常終了の記録.txt", "a", encoding="utf-8")  # noqa: SIM115
+        faulthandler.enable(file=stream)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
 def start(*, open_browser: bool = True) -> int:
     import launch_guard
     from app_core import app_config, idle_exit, jobs, logging_utils
     from server import AppServer, BootApp, Handover
 
+    from app_core import event_log
     boot_at = time.monotonic()
     logging_utils.cleanup_old_logs()
+    install_crash_hooks()
     log().info("起動を始めます（%s %s / %s）", app_config.display_name(),
                app_config.version_label(), APP_ROOT)
 
@@ -150,10 +223,19 @@ def start(*, open_browser: bool = True) -> int:
 
     stop_event = threading.Event()
 
+    stop_reason = {"text": ""}
+
     def request_stop(reason: str = "") -> None:
         if not stop_event.is_set():
-            log().info("終了します（%s）", reason or "停止の要求")
+            stop_reason["text"] = reason or "停止の要求"
+            log().info("終了します（%s）", stop_reason["text"])
+            event_log.note(f"終了します（{stop_reason['text']}）", label="アプリの終了")
             stop_event.set()
+
+    def idle_stop() -> None:
+        watch = idle_exit.get()
+        why = watch.last_reason if watch is not None else ""
+        request_stop(f"自動終了: {why or '画面が無くなった'}")
 
     try:
         boot.mark_stage("画面を準備しています")
@@ -162,8 +244,14 @@ def start(*, open_browser: bool = True) -> int:
         webapp = app.create_app(token=token, port=port, on_shutdown=request_stop,
                                 started_at=time.time())
         handover.install(webapp)
-        idle_exit.install(lambda: request_stop("画面が無くなった（自動終了）"), registry.is_busy)
+        idle_exit.install(idle_stop, registry.is_busy)
         log().info("準備ができました（起動から %.2f秒）", time.monotonic() - boot_at)
+        previous = check_previous_run()
+        write_run_mark()
+        if previous:
+            log().warning(previous)
+        event_log.note(f"起動しました（{app_config.version_label()}・ポート {port}・PID {os.getpid()}・"
+                       f"{time.monotonic() - boot_at:.1f}秒）", label="アプリの起動")
     except Exception as exc:  # noqa: BLE001 - 理由を待機画面に出す
         log().exception("本体の準備に失敗しました")
         boot.mark_error(f"本体の準備に失敗しました: {exc}\nログ: {app_config.local_dir('logs')}")
@@ -181,9 +269,14 @@ def start(*, open_browser: bool = True) -> int:
     except KeyboardInterrupt:
         request_stop("Ctrl+C")
     finally:
+        if not stop_reason["text"]:
+            # 待ち受けのスレッドが先に止まった（思わぬ止まり方）
+            log().warning("待ち受けが止まったので終了します")
         srv.stop()
         thread.join(timeout=EXIT_WAIT_SEC)
         launch_guard.remove_lock(only_pid=os.getpid())
+        write_run_mark(ended=stop_reason["text"] or "待ち受けが止まった")
+        event_log.flush(3.0)
         log().info("終了しました")
     if thread.is_alive():
         import logging

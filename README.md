@@ -1,4 +1,4 @@
-# アイカス実績照会 — VER1.0.0
+# アイカス実績照会 — VER1.1.0
 
 Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴のキャンセル照会）を、
 **Python の標準ライブラリだけ**で動くブラウザーのツールに移したものです。
@@ -10,6 +10,8 @@ Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴の�
 | 区分が `ｷｬﾝｾﾙ` の行の一覧と、選んだ行の詳細30項目を見る | 格納シート・フォーム ALoad のコンボ |
 | ロットNOで全部の日から探し、登録・キャンセル・2梱包目以降の行を新しい順に並べる | 摘出ボタン（摘出シート） |
 | 一覧・履歴を CSV に保存する（ブラウザーのダウンロードは使わず、決まったフォルダーへ書く） | （なし） |
+| 「設定」で置き場所（元フォルダ・CSV の保存先・ログの置き場所）を画面から変える | 標準モジュールの定数 |
+| 「ログ」でエラーを番号で追い、なぜなぜシートを書く（共有フォルダーに置けば全端末を1つの一覧で） | （なし） |
 
 解析と移植の方針は [docs/VBA解析と移植計画.md](docs/VBA解析と移植計画.md)、
 配置・起動・困ったときは [docs/運用手順.md](docs/運用手順.md) にあります。
@@ -31,6 +33,17 @@ Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴の�
 Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。202407 は 20240701〜20240731 のファイルで、
 記録はおおよそ 06/30 07時〜07/30 07時です。画面の上の帯に実際の期間を出します。
 
+## VER1.1.0 で足したこと
+
+- **置き場所を画面で指定**: 「設定」タブで元フォルダ・CSV の保存先・ログの置き場所を入れる・「参照…」で選ぶ・
+  「確かめる」。保存はこの端末・この利用者だけ（`%LOCALAPPDATA%\AinputCollect\settings.json`）。使えない場所は保存しない
+- **ログ**: ViVio-Hellon/vba-daily-report-python-migration（v4.1.0）の「出来事の記録」を標準ライブラリで持ってきた。
+  番号（`E1016-1253-7KX`）・操作／断り／エラー／画面のエラー／起動・終了の記録・それまでの経過・なぜなぜシート・CSV 書き出し。
+  書き先は「設定」のログの置き場所（共有も可。届かなければ手元へ逃げて5分ごとに試し直す）
+- **「取り込む」で「アプリ（Python）に接続できません」**: 理由（止まっている／通信が切れた）を言い分ける・
+  自動終了を 90秒 → 30分（閉じたときは約8秒のまま）・合図を sendBeacon で・止まった理由と繋がらなかったことを記録に残す。
+  詳しくは [docs/運用手順.md](docs/運用手順.md) の9章
+
 ## 起動
 
 | ファイル | 使う場面 |
@@ -41,7 +54,8 @@ Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。2
 
 - 2回起動しても多重起動せず、開いている画面につながります
 - 画面（タブ）を閉じると、しばらくして Python も終わります
-- ログ・進捗の記録は `%LOCALAPPDATA%\AinputCollect` に置きます（アプリのフォルダーには書きません）
+- ログ・進捗の記録・この端末の設定は `%LOCALAPPDATA%\AinputCollect` に置きます（アプリのフォルダーには書きません）。
+  ログ（出来事の記録）だけは「設定」で共有フォルダーにも向けられます
 - 待ち受けは `127.0.0.1` の 8733（使用中なら 8736 まで）。python-web-tools（8713・8723）と重なりません
 
 ## 設定
@@ -55,6 +69,10 @@ Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。2
 | `sheet_name` | `Aインプットログ` | 読むシート |
 | `cancel_text` | `ｷｬﾝｾﾙ` | 区分（B列）がこれと一致する行をキャンセルとして集める |
 | `export_dir` | 空（= ドキュメント\アイカス実績照会） | CSV の保存先 |
+| `log_dir` | 空（= `%LOCALAPPDATA%\AinputCollect\logs`） | ログ（出来事の記録）の置き場所 |
+
+ここは**全端末の既定**です。`source_dir`・`export_dir`・`log_dir` は画面の「設定」で端末ごとに変えられ、そちらが勝ちます
+（強い順: 環境変数 `AINPUT_SOURCE_DIR` / `AINPUT_EXPORT_DIR` / `AINPUT_LOG_DIR` → この端末の設定 → このファイル → 既定）。
 
 `config/app.json` はアプリという入れ物の値（アプリID・表示名・版・ポート・監視レベル）です。
 
@@ -67,10 +85,11 @@ launch_guard.py   多重起動の防止・既存インスタンスの判定・�
 process_manager.py 安全な停止（正常終了の要求 → 照合してから PID）
 server.py         待ち受け（wsgiref ＋ スレッド）と待機画面からの引き継ぎ
 loading.html      起動待機画面
-app_core/         共通部品（python-web-tools から: app_config・logging_utils・jobs・idle_exit・text_input、新規: web）
+app_core/         共通部品（python-web-tools から: app_config・logging_utils・jobs・idle_exit・text_input、新規: web・user_settings、
+                  vba-daily-report-python-migration から: event_rules（記録の決まり）・event_log（書く・読む））
 app/
-  routes/         system（health・alive・shutdown）・api（取込・一覧・履歴・CSV）・pages
-  services/       collect（集約）・cancels（格納）・detail（30項目）・lot_history（摘出）・formats・headers・state
+  routes/         system（health・alive・shutdown）・api（取込・一覧・履歴・CSV）・settings（置き場所）・logs（ログ）・pages
+  services/       collect（集約）・cancels（格納）・detail（30項目）・lot_history（摘出）・places（置き場所を確かめる・選ぶ）・formats・headers・state
   repositories/   xlsx_reader（zipfile + xml.etree）・source_files（共有の読み方）・csv_store
   models/         columns（109列の定義）
   templates/ static/
@@ -124,5 +143,6 @@ VBA が直していなかった表示（00時台の時刻・続き行の日時�
 - **理由付きの登録行をキャンセル一覧に出すか（Q16）。** 2024/07/02 に、理由（ｺﾝﾎﾟｳｶ）の入った登録行だけがあり、
   キャンセル行が無い例が2件ある。いまは VBA と同じく、B列が `ｷｬﾝｾﾙ` の行だけを一覧に出している
 - VBA 本体で書き出した CSV との突き合わせ（`tools/比較用CSV出力.bas`。T7）
-- Windows の実機での起動・停止（この版は Linux で確かめた）
+- Windows の実機での起動・停止・「参照…」のフォルダー選択（この版は Linux で確かめた）
+- 「取り込む」で接続できなかった件の本当の原因。VER1.1.0 で、起きたらログに経過（直前の終了の理由など）が残るようにした
 - アイカス実績.xlsm のシート構成・起動シートのボタン（移植の結果には影響しない）

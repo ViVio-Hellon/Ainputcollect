@@ -172,3 +172,42 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: var(--fs-s
 .toast-bad { border-left: 4px solid var(--bad); }
 .toast-info { border-left: 4px solid var(--accent); }
 .toast button { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+
+.toast .toast-action { margin-left: 0; color: var(--accent); font-weight: 700; text-decoration: underline; white-space: nowrap; }
+.badge-bad { background: var(--bad-soft); color: var(--bad); }
+.chip-ok { background: var(--ok-soft); color: var(--ok); }
+.chip-warn { background: var(--warn-soft); color: var(--warn); }
+
+/* 設定 */
+.places { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.place { border: 1px solid var(--rule); border-radius: var(--r); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.place .row { flex-wrap: nowrap; }
+.input-path { flex: 1 1 auto; min-width: 0; }
+.place .hint { margin: 0; }
+.place-check { margin: 0; padding: 4px 10px; border-radius: 6px; font-size: var(--fs-s); overflow-wrap: anywhere; }
+.place-ok { background: var(--ok-soft); color: var(--ok); }
+.place-warn { background: var(--warn-soft); color: var(--warn); }
+.place-bad { background: var(--bad-soft); color: var(--bad); }
+.place-actions { margin-top: 14px; }
+@media (max-width: 640px) { .place .row { flex-wrap: wrap; } .input-path { flex-basis: 100%; } }
+
+/* ログ */
+.toolbar select.input { font-family: var(--sans); }
+.log-message { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; }
+.kind { font-family: var(--sans); font-weight: 700; font-size: var(--fs-xs); }
+.kind-bad { color: var(--bad); }
+.kind-warn { color: var(--warn); }
+.kind-info { color: var(--accent); }
+.sheet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 20px; }
+.sheet-h { font-size: var(--fs-s); color: var(--muted); margin: 14px 0 6px; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-s); }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.steps { margin: 0; padding-left: 1.6em; font-size: var(--fs-s); font-family: var(--mono); }
+.steps li { padding: 1px 0; }
+.steps .is-target { font-weight: 700; color: var(--bad); }
+.steps .step-info { color: var(--accent); }
+.trace { font-size: var(--fs-xs); background: var(--sunken); padding: 10px; border-radius: 6px; overflow: auto; max-height: 40vh; }
+.whys { padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }
+.whys li { display: flex; flex-direction: column; gap: 4px; }
+.input-note { width: 100%; font-family: var(--sans); resize: vertical; }

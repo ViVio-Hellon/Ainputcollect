@@ -50,7 +50,8 @@ def register(web: WebApp, *, on_shutdown: Optional[Callable[[str], None]],
         if watch is not None:
             if body.get("leaving"):
                 watch.leaving(screen)
-            elif body.get("visible") is False:
+            elif body.get("visible") is False or body.get("frozen"):
+                # 裏に回った・ブラウザーがタブを止める（freeze）。心拍が止まっても落とさない
                 watch.hidden(screen)
             else:
                 watch.beat(screen, visible=True if body.get("visible") else None)

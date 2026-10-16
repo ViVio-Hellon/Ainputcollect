@@ -37,6 +37,10 @@ class _ThreadingWSGIServer(socketserver.ThreadingMixIn, WSGIServer):
     def server_bind(self) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name == "posix":
+            # Linux / macOS の SO_REUSEADDR は「閉じた直後（TIME_WAIT）のポートを使い直せる」
+            # 意味だけで、待ち受け中のポートは奪えない（開発機で起動し直すとポートが変わらないように）
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         socketserver.TCPServer.server_bind(self)
         # HTTPServer.server_bind は socket.getfqdn() を呼ぶ。社内ネットワークでは
         # 名前の逆引きに数秒かかることがあるので、呼ばずに済ませる

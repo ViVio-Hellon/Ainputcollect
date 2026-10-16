@@ -10,19 +10,26 @@
 | sheet_name | "Aインプットログ" | 読むシート |
 | cancel_text | "ｷｬﾝｾﾙ" | 区分（B列）がこれと一致する行をキャンセルとして集める |
 | export_dir | （なし） | CSV の保存先。空ならドキュメントの下の「アイカス実績照会」 |
+| log_dir | （なし） | 出来事の記録（ログ）の置き場所。空ならこの端末の `%LOCALAPPDATA%\\AinputCollect\\logs` |
 
 VBA の PATH_DEST_FILE（AllReports.xlsx）と WORKBOOK_NAME は使わない（集約ファイルを作らないため）。
-環境変数 AINPUT_SOURCE_DIR / AINPUT_EXPORT_DIR で差し替えられる（試験・並行運用用）。
+
+【置き場所の決まり方】（元フォルダ・CSV の保存先・ログの置き場所の3つ）
+
+    1. 環境変数 AINPUT_SOURCE_DIR / AINPUT_EXPORT_DIR / AINPUT_LOG_DIR（試験・並行運用用）
+    2. 「設定」の画面で決めた値（この端末・この利用者だけ。`app_core/user_settings.py`）
+    3. config/ainput.json の値（全端末の既定）
+    4. このファイルの既定値
 """
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app_core import app_config
+from app_core import app_config, user_settings
 
 CONFIG_PATH = Path(os.environ.get(
     "AINPUT_BUSINESS_CONFIG", str(app_config.APP_ROOT / "config" / "ainput.json")))
@@ -33,7 +40,17 @@ _DEFAULTS: dict[str, Any] = {
     "sheet_name": "Aインプットログ",
     "cancel_text": "ｷｬﾝｾﾙ",
     "export_dir": "",
+    "log_dir": "",
 }
+
+#: 画面で変えられる置き場所と、その呼び名・差し替える環境変数
+PLACES = {
+    "source_dir": ("元フォルダ（日次ファイルの置き場所）", "AINPUT_SOURCE_DIR"),
+    "export_dir": ("CSV の保存先", "AINPUT_EXPORT_DIR"),
+    "log_dir": ("ログの置き場所", "AINPUT_LOG_DIR"),
+}
+ORIGIN_LABELS = {"env": "環境変数", "user": "この端末の設定",
+                 "file": "config/ainput.json", "default": "既定"}
 
 
 @dataclass(frozen=True)
@@ -43,7 +60,12 @@ class Settings:
     sheet_name: str
     cancel_text: str
     export_dir: Path
+    log_dir: Path = Path()
     load_error: str = ""
+    #: それぞれの置き場所がどこで決まったか（env / user / file / default）
+    origins: dict = field(default_factory=dict)
+    #: 「設定」で決めていなかったら使う先（画面の「既定」に出す）
+    defaults: dict = field(default_factory=dict)
 
 
 def _resolve_dir(text: str) -> Path:
@@ -60,6 +82,23 @@ def default_export_dir() -> Path:
     return (documents if documents.is_dir() else base) / "アイカス実績照会"
 
 
+def default_log_dir() -> Path:
+    return app_config.local_dir("logs")
+
+
+def _builtin_default(key: str) -> Path:
+    if key == "export_dir":
+        return default_export_dir()
+    if key == "log_dir":
+        return default_log_dir()
+    return _resolve_dir(_DEFAULTS[key])
+
+
+def resolve(text: str, key: str) -> Path:
+    """画面で入れた値を、実際に使うパスにする（空なら既定）。"""
+    return _resolve_dir(text) if str(text or "").strip() else _builtin_default(key)
+
+
 def load() -> Settings:
     """毎回読む（ファイルを直したら、再起動しなくても次の取込から効く）。"""
     values = dict(_DEFAULTS)
@@ -74,15 +113,33 @@ def load() -> Settings:
         error = f"業務の設定ファイルがありません: {CONFIG_PATH}"
     except (OSError, ValueError) as exc:
         error = f"業務の設定ファイルを読めませんでした（{CONFIG_PATH}）: {exc}"
-    source = os.environ.get("AINPUT_SOURCE_DIR") or values["source_dir"]
-    export = os.environ.get("AINPUT_EXPORT_DIR") or values["export_dir"]
+    file_values = dict(values)
+    user = user_settings.load()
+    if user_settings.problem() and not error:
+        error = user_settings.problem()
+    places: dict[str, Path] = {}
+    origins: dict[str, str] = {}
+    defaults: dict[str, str] = {}
+    for key, (_label, env) in PLACES.items():
+        from_file = str(file_values.get(key) or "").strip()
+        base = _resolve_dir(from_file) if from_file else _builtin_default(key)
+        defaults[key] = str(base)
+        if os.environ.get(env, "").strip():
+            places[key], origins[key] = _resolve_dir(os.environ[env]), "env"
+        elif str(user.get(key) or "").strip():
+            places[key], origins[key] = _resolve_dir(user[key]), "user"
+        else:
+            places[key], origins[key] = base, "file" if from_file else "default"
     return Settings(
-        source_dir=_resolve_dir(source),
+        source_dir=places["source_dir"],
         file_prefix=values["file_prefix"],
         sheet_name=values["sheet_name"],
         cancel_text=values["cancel_text"],
-        export_dir=_resolve_dir(export) if export.strip() else default_export_dir(),
+        export_dir=places["export_dir"],
+        log_dir=places["log_dir"],
         load_error=error,
+        origins=origins,
+        defaults=defaults,
     )
 
 
@@ -92,6 +149,8 @@ def describe() -> str:
         f"元フォルダ    : {s.source_dir}",
         f"対象ファイル  : {s.file_prefix}YYYYMM*.xlsx / シート「{s.sheet_name}」",
         f"CSV の保存先  : {s.export_dir}",
+        f"ログの置き場所: {s.log_dir}",
+        f"この端末の設定: {user_settings.path()}",
     ]
     if s.load_error:
         lines.append(f"【注意】{s.load_error} — 既定値で動いています")

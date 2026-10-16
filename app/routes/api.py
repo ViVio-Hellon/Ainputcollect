@@ -6,7 +6,7 @@
     GET  /api/cancels       キャンセル一覧（格納シート相当）と詳細30項目
     GET  /api/lot?no=…      ロット履歴（摘出シート相当）
     POST /api/export        CSV に保存 {"kind": "cancels"} / {"kind": "lot", "no": "…"}
-    POST /api/open-folder   CSV の保存先をエクスプローラーで開く（Windows のみ）
+    POST /api/open-folder   フォルダーをエクスプローラーで開く {"which": "export" | "log" | "source"}（Windows のみ）
 
 業務の判断はすべてここから先（services）で行い、画面は返した形を表に並べるだけ。
 """
@@ -57,6 +57,8 @@ def register(web: WebApp) -> None:
             "settings": {
                 "source_dir": str(settings.source_dir),
                 "export_dir": str(settings.export_dir),
+                "log_dir": str(settings.log_dir),
+                "origins": settings.origins,
                 "file_pattern": f"{settings.file_prefix}YYYYMM*.xlsx",
                 "sheet_name": settings.sheet_name,
                 "problem": settings.load_error,
@@ -165,12 +167,19 @@ def register(web: WebApp) -> None:
         return json_response({"path": str(path), "folder": str(path.parent), "rows": len(rows)})
 
     @web.route("POST", "/api/open-folder")
-    def open_folder(_request: Request) -> Response:
-        folder = config.load().export_dir
+    def open_folder(request: Request) -> Response:
+        settings = config.load()
+        which = str(request.json().get("which") or "export")
+        folders = {"export": settings.export_dir, "log": settings.log_dir,
+                   "source": settings.source_dir}
+        if which not in folders:
+            return error_response("which", "開くフォルダーを選んでください。", 400)
+        folder = folders[which]
         if not hasattr(os, "startfile"):
             return error_response("unsupported", f"このPCではフォルダーを開けません。場所: {folder}", 422)
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            if which != "source":
+                folder.mkdir(parents=True, exist_ok=True)  # 元フォルダは作らない（読むだけ）
             os.startfile(str(folder))  # type: ignore[attr-defined]
         except OSError as exc:
             return error_response("open_failed", f"{folder} を開けませんでした（{exc}）。", 422)

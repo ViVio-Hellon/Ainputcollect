@@ -24,9 +24,16 @@ from .logging_utils import get_logger
 
 log = get_logger("idle_exit")
 
-# 心拍が途切れてから終わるまで(秒)。画面は `HEARTBEAT_MS` ごとに送るので、
-# 数回落としても持ちこたえる長さにする
-IDLE_SEC = 90.0
+# 心拍が途切れてから終わるまで(秒)。
+#
+# 【30分にした理由】（アイカス実績照会 VER1.1.0）
+# python-web-tools は90秒。ここでは「取り込む」を押したら「アプリ（Python）に
+# 接続できません」と出たことがあり、画面を開いたままアプリが先に終わっていた
+# 疑いがある。ブラウザーはタブを止めたり（Edge のスリープ中のタブ・効率モード・
+# メモリ節約）タイマーを間引いたりし、その前の「隠れます」が届かないこともある。
+# 閉じたときは「閉じました」が届いて `GRACE_SEC` で終わるので、合図なしに
+# 心拍だけ途切れたときは長めに待つ（残っていても、次の起動はそれに合流するだけ）。
+IDLE_SEC = 30 * 60.0
 
 # 「閉じました」を受けてから終わるまで(秒)。
 # 再読込でも閉じた合図は飛ぶので、戻ってくるぶんを待つ
@@ -99,6 +106,8 @@ class IdleWatch:
         self._resumed_at: Optional[float] = None
         self._done = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        #: 終わった理由（止める側が出来事の記録に残す）
+        self.last_reason = ""
 
     # -- 画面から ------------------------------------------------------
     def beat(self, screen: str = "", *, visible: Optional[bool] = None,
@@ -198,6 +207,7 @@ class IdleWatch:
                 continue
             self._kept = False
             log.info("誰も見ていないので終了します(%s)", why)
+            self.last_reason = why
             self._done.set()
             self._stop()
             return

@@ -10,18 +10,23 @@ python-web-tools は Flask で画面と API を作っているが、ラインPC�
 - 待ち受けは 127.0.0.1 だけ。Host が 127.0.0.1 / localhost 以外なら断る
   （悪意あるサイトが自分のドメインを 127.0.0.1 に向ける手口を防ぐ）
 - 別のオリジンから来た POST は、鍵があっても断る
-- 思わぬ例外は 500 で返し、文言にエラー番号を入れる（ログのエラー記録と同じ番号）
+- 思わぬ例外は 500 で返し、文言にエラー番号を入れる（出来事の記録と同じ番号）
+- 要求ごとに、どの画面（`X-Screen`）・どのタブ（`X-Tab`）で何をしたかを出来事の記録へ
+  残す（`event_rules.should_record` が残すものを決める）。断り（4xx）は画面に出した
+  文言ごと残す。**記録のせいで要求を落とさない**（記録で何が起きても握りつぶす）
 """
 from __future__ import annotations
 
 import hmac
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Optional
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
-from . import logging_utils
+from . import event_log, logging_utils
+from . import event_rules as rule
 from .logging_utils import get_logger
 
 log = get_logger("web")
@@ -172,6 +177,27 @@ class WebApp:
 
     # -- 応答 ------------------------------------------------------------
     def handle(self, request: Request) -> Response:
+        started = time.monotonic()
+        ctx = {
+            "id": logging_utils.new_operation_id(),
+            "screen": unquote(request.header("x-screen"))[:40]
+                      or ("" if request.path.startswith("/api/") else request.path),
+            "tab": request.header("x-tab")[:24],
+            "action": f"{request.method} {request.path}",
+        }
+        ctx["request"] = ctx["id"]
+        token = logging_utils.begin_operation(ctx)
+        try:
+            try:
+                response = self._dispatch(request)
+            except Exception as exc:  # noqa: BLE001 - 1件の失敗でサーバーを止めない
+                return self._unexpected(request, exc, started)
+            self._record(request, response, started)
+            return response
+        finally:
+            logging_utils.end_operation(token)
+
+    def _dispatch(self, request: Request) -> Response:
         if request.header("host").lower() not in self.allowed_hosts():
             return error_response("forbidden_host", "許可されていない宛先です", 403)
         origin = request.header("origin")
@@ -183,10 +209,12 @@ class WebApp:
         if request.path.startswith("/api/") and request.path not in PUBLIC_API \
                 and not self.has_token(request):
             # 再起動したサーバーに古い画面が話しかけている。画面に再読み込みを促させる
-            return error_response("token", "この画面は古くなりました。画面を開き直してください。",
-                                  403, reload=True)
+            return error_response("token", "この画面は古くなりました（アプリが起動し直しました）。"
+                                  "画面を読み込み直してください。", 403, reload=True)
         method = "GET" if request.method == "HEAD" else request.method
         handler = self._routes.get((method, request.path))
+        if handler is None:
+            handler = self._prefix_route(method, request.path)
         if handler is None:
             if method == "GET":
                 static = self._serve_static(request.path)
@@ -198,25 +226,69 @@ class WebApp:
                 return error_response("not_found", "見つかりません", 404)
             return Response(404, "見つかりません".encode("utf-8"),
                             [("Content-Type", CONTENT_TYPES[".txt"])])
-        return self._call(handler, request)
+        if request.path not in ("/api/health", "/api/alive", "/api/jobs") \
+                and request.path.startswith("/api/") and method != "GET":
+            log.info("%s %s", request.method, request.path)
+        return handler(request)
 
-    def _call(self, handler: Handler, request: Request) -> Response:
-        quiet = request.path in ("/api/health", "/api/alive", "/api/jobs") \
-            or not request.path.startswith("/api/")
-        token = logging_utils.begin_operation(
-            {"id": logging_utils.new_operation_id(), "path": request.path})
+    def _prefix_route(self, method: str, path: str) -> Optional[Handler]:
+        """`/api/log/event/<番号>` のように、道の後ろに値を持つもの（登録は末尾 `/*`）。"""
+        best: Optional[Handler] = None
+        best_len = -1
+        for (m, pattern), func in self._routes.items():
+            if m != method or not pattern.endswith("/*"):
+                continue
+            head = pattern[:-1]
+            if path.startswith(head) and len(path) > len(head) and len(head) > best_len:
+                best, best_len = func, len(head)
+        return best
+
+    # -- 出来事の記録 ------------------------------------------------------
+    def _fields(self, request: Request, status: int, started: float) -> dict:
+        fields = event_log.base_fields()
+        data: object = None
+        if request.method == "GET":
+            data = {k: v for k, v in request.query.items() if k != "t"} or None
+        else:
+            body = request.json()
+            body.pop("token", None)
+            data = body or None
+        fields.update({
+            "status": status,
+            "ms": int((time.monotonic() - started) * 1000),
+            "input": rule.summarize_input(data) if data else {},
+            "label": rule.request_label(request.method, request.path,
+                                        request.json() if request.method != "GET" else None),
+        })
+        return fields
+
+    def _record(self, request: Request, response: Response, started: float) -> None:
         try:
-            if not quiet:
-                log.info("%s %s", request.method, request.path)
-            return handler(request)
-        except Exception as exc:  # noqa: BLE001 - 1件の失敗でサーバーを止めない
-            ref = logging_utils.new_error_ref()
-            log.exception("要求の処理に失敗しました: %s %s", request.method, request.path,
-                          extra={"ref": ref})
-            return error_response("internal", f"思わぬエラーが起きました（エラー番号 {ref}）。"
-                                  f"{exc}", 500, ref=ref)
-        finally:
-            logging_utils.end_operation(token)
+            if not rule.should_record(request.method, request.path, response.status):
+                return
+            kind = rule.kind_of_status(response.status)
+            fields = self._fields(request, response.status, started)
+            if kind != rule.KIND_OP:
+                fields["message"] = _response_message(response)
+            event_log.record(rule.make(kind, at=_now(), **fields))
+        except Exception:  # noqa: BLE001 - 記録で要求を落とさない
+            pass
+
+    def _unexpected(self, request: Request, exc: Exception, started: float) -> Response:
+        now = _now()
+        event_id = rule.new_id(rule.KIND_ERROR, now)
+        message = rule.user_message(event_id)
+        try:
+            fields = self._fields(request, 500, started)
+            fields.update(event_log.describe_exception(exc))
+            event_log.record(rule.make(rule.KIND_ERROR, at=now, id=event_id,
+                                       message=message, **fields))
+        except Exception:  # noqa: BLE001
+            pass
+        # 文字のログにも番号つきで。出来事にはもう残したので二重に残さない
+        log.error("予期しないエラー: %s %s", request.method, request.path,
+                  exc_info=exc, extra={"event_id": event_id})
+        return error_response("internal", message, 500, event_id=event_id)
 
     def _serve_static(self, path: str) -> Optional[Response]:
         for prefix, folder in self._static:
@@ -240,6 +312,23 @@ class WebApp:
     def __call__(self, environ: dict, start_response: Callable) -> Iterable[bytes]:
         response = self.handle(Request.from_environ(environ))
         return send(response, start_response, head=environ.get("REQUEST_METHOD") == "HEAD")
+
+
+def _now():
+    from datetime import datetime
+    return datetime.now()
+
+
+def _response_message(response: Response) -> str:
+    """断りの文言。**画面に出たものと同じ**を残す。"""
+    try:
+        if "json" not in response.header("content-type"):
+            return response.body.decode("utf-8", "replace")[:200]
+        body = response.json()
+        info = body.get("error") if isinstance(body.get("error"), dict) else {}
+        return str(info.get("message") or body.get("message") or "")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def send(response: Response, start_response: Callable, *, head: bool = False) -> list[bytes]:

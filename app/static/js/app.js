@@ -1,10 +1,12 @@
 // アイカス実績照会の画面
 // 業務の判断はすべてサーバー（Python）が行う。ここは返ってきた形を並べるだけ。
-import { api, ApiError, onStale, toDigits, toNarrowAlnum } from "./api.js";
+import { api, appAlive, onConnectionTrouble, onDown, onStale, screenId, setScreen, toDigits, toNarrowAlnum } from "./api.js";
+import { flushPending, rememberDown, reportCut, startErrorReport } from "./errors.js";
+import { loadList, logsDirty, logsShown, openSheet, setBadge, startLogs } from "./logs.js";
+import { settingsShown, startSettings } from "./settings.js";
+import { $, busy, el, onOpenLog, showError, toast } from "./ui.js";
 
 const APP = window.APP;
-const $ = (id) => document.getElementById(id);
-const screenId = Math.random().toString(36).slice(2, 10);
 
 let current = null;      // /api/state
 let cancels = null;      // /api/cancels
@@ -12,46 +14,6 @@ let selectedIndex = -1;  // キャンセル一覧で選んでいる行
 let lotShown = "";       // ロット履歴に出しているロット
 let stopped = false;     // 終了したあとは心拍を送らない
 let problemShown = false;
-
-// ------------------------------------------------------------------
-// 小さな部品
-// ------------------------------------------------------------------
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else node.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children) if (child !== null && child !== undefined) node.append(child);
-  return node;
-}
-
-function toast(text, kind = "info", ms) {
-  const box = el("div", { class: `toast toast-${kind}`, role: kind === "bad" ? "alert" : "status" },
-    el("span", { text }));
-  const close = el("button", { type: "button", "aria-label": "閉じる", text: "×" });
-  close.addEventListener("click", () => box.remove());
-  box.append(close);
-  $("toasts").append(box);
-  const life = ms ?? (kind === "bad" ? 0 : kind === "ok" ? 5000 : 6000);
-  if (life) setTimeout(() => box.remove(), life);
-}
-
-function showError(err) {
-  toast(err instanceof ApiError ? err.message : String(err), "bad");
-}
-
-async function busy(button, work) {
-  // 押したボタンを処理中は押せなくする（二重に送らない）
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  try { return await work(); } finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-  }
-}
 
 const NUMERIC = /^-?\d+(\.\d+)?$/;
 
@@ -78,9 +40,13 @@ function renderSheetTable(table, header, rows, rowClass) {
 // ------------------------------------------------------------------
 // タブ
 // ------------------------------------------------------------------
-const TABS = ["collect", "cancels", "lot"];
+const TABS = ["collect", "cancels", "lot", "settings", "logs"];
+const TAB_NAMES = { collect: "取込", cancels: "キャンセル一覧", lot: "ロット履歴", settings: "設定", logs: "ログ" };
 
 function showTab(name) {
+  setScreen(TAB_NAMES[name] || name);
+  if (name === "settings") settingsShown();
+  if (name === "logs") logsShown();
   for (const key of TABS) {
     const on = key === name;
     $(`tab-${key}`).setAttribute("aria-selected", on ? "true" : "false");
@@ -126,6 +92,7 @@ function renderState() {
   $("set-source").textContent = s.settings.source_dir;
   $("set-pattern").textContent = `${s.settings.file_pattern}（シート「${s.settings.sheet_name}」）`;
   $("set-export").textContent = s.settings.export_dir;
+  $("set-log").textContent = s.settings.log_dir;
   if (s.settings.problem && !problemShown) { problemShown = true; toast(s.settings.problem, "bad"); }
 
   const stale = s.loaded && s.changed && s.changed.length;
@@ -217,6 +184,12 @@ async function startCollect(yyyymm) {
     showProgress(data.job);
     await watchJob();
   } catch (err) {
+    if (err.code === "cut") {
+      // 通信は切れたが、アプリは動いている。取込が始まっていれば、その進み具合を見に行く
+      showError(err);
+      try { await watchJob(); } catch (e) { /* 見に行けなくてもよい */ }
+      return;
+    }
     if (err.code && err.code.startsWith("month")) {
       const box = $("collect-result");
       box.hidden = false;
@@ -360,7 +333,7 @@ async function saveCsv(button, body) {
 async function openFolder(button) {
   await busy(button, async () => {
     try {
-      const data = await api("POST", "/api/open-folder");
+      const data = await api("POST", "/api/open-folder", { which: "export" });
       toast(`保存先を開きました: ${data.opened}`, "info");
     } catch (err) { showError(err); }
   });
@@ -424,57 +397,99 @@ $("quit").addEventListener("click", async (e) => {
 // ------------------------------------------------------------------
 // 心拍と接続の見張り
 // ------------------------------------------------------------------
+// 裏に回った・止められる（freeze）・閉じた の合図は sendBeacon で送る。fetch はタブが
+// 止められる瞬間に届かないことがあり、届かないとアプリは「表で心拍が途切れた」と数える
 let failures = 0;
+let downSince = "";
 
 function beat(extra = {}) {
   if (stopped) return;
-  api("POST", "/api/alive", { screen: screenId, visible: document.visibilityState === "visible", ...extra }).catch(() => {});
+  api("POST", "/api/alive", { screen: screenId, visible: document.visibilityState === "visible", ...extra },
+    { quiet: true }).catch(() => {});
+}
+
+function beacon(extra) {
+  if (stopped) return;
+  const body = JSON.stringify({ screen: screenId, token: APP.token, ...extra });
+  try { navigator.sendBeacon("/api/alive", new Blob([body], { type: "application/json" })); } catch (e) { /* 送れなくてよい */ }
+}
+
+function showDown() {
+  $("offline").hidden = false;
+  $("offline-text").textContent = "アプリ（Python）が止まっています。Start.vbs で起動し直してから、［画面を読み込み直す］を押してください。止まった理由は、起動し直したあと「ログ」で見られます。";
 }
 
 onStale(() => {
   $("offline").hidden = false;
   $("offline-text").textContent = "アプリが起動し直したので、この画面は古くなりました。";
 });
+onDown(showDown);
+onConnectionTrouble({ cut: reportCut, down: (what) => rememberDown(what) });
 
 async function checkHealth() {
   if (stopped) return;
-  try {
-    const res = await fetch("/api/health", { cache: "no-store" });
-    if (!res.ok) throw new Error(String(res.status));
+  if (await appAlive()) {
     failures = 0;
-    if ($("offline-text").textContent.startsWith("アプリ（Python）")) $("offline").hidden = true;
-  } catch (e) {
-    failures += 1;
-    if (failures >= 2) {
+    if (downSince) {
+      // 止まっていたアプリが戻った ＝ 起動し直した（鍵が変わっている）。読み込み直してもらう
       $("offline").hidden = false;
-      $("offline-text").textContent = "アプリ（Python）に接続できません。Start.vbs で起動し直してから、画面を読み込み直してください。";
+      $("offline-text").textContent = "アプリが起動し直しました。［画面を読み込み直す］を押してください。";
     }
+    downSince = "";
+    return;
+  }
+  failures += 1;
+  if (failures >= 2) {
+    if (!downSince) {
+      downSince = new Date().toLocaleTimeString();
+      // 画面を開いたままアプリが居なくなった。次に繋がったときに記録へ送る
+      rememberDown("画面を開いていた", `画面を開いているあいだに、アプリ（Python）に繋がらなくなりました（${downSince} ごろ気づいた）`);
+    }
+    showDown();
   }
 }
 
 $("reload").addEventListener("click", () => location.reload());
-document.addEventListener("visibilitychange", () => beat());
-window.addEventListener("pagehide", () => {
-  if (stopped) return;
-  const body = JSON.stringify({ screen: screenId, leaving: true, token: APP.token });
-  navigator.sendBeacon("/api/alive", new Blob([body], { type: "application/json" }));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") beacon({ visible: false });
+  else { beat({ visible: true }); checkHealth(); }
 });
+document.addEventListener("freeze", () => beacon({ visible: false, frozen: true }));
+document.addEventListener("resume", () => { beat({ visible: true }); checkHealth(); });
+window.addEventListener("pagehide", () => beacon({ leaving: true }));
 setInterval(beat, APP.heartbeatMs);
 setInterval(checkHealth, APP.healthPollMs);
 
 // ------------------------------------------------------------------
 // はじめ
 // ------------------------------------------------------------------
+function goLog(id) {
+  showTab("logs");
+  openSheet(id);
+}
+onOpenLog(goLog);
+
 (async function boot() {
   let tab = "collect";
   try { tab = sessionStorage.getItem("ainput.tab") || "collect"; } catch (e) { /* なくてよい */ }
+  startErrorReport((id) => toast(`画面でエラーが起きました（番号 ${id}）。動きがおかしいときは、この番号を管理者に伝えてください。`,
+    "bad", undefined, { label: "ログで見る", run: () => goLog(id) }));
+  startSettings({ saved: async () => { logsDirty(); try { await refreshState(); } catch (e) { showError(e); } } });
+  startLogs();
   showTab(TABS.includes(tab) ? tab : "collect");
-  beat();
+  beat({ visible: document.visibilityState === "visible" });
   try {
     await refreshState();
     await loadCancels();
   } catch (err) {
     showError(err);
   }
+  // 前にアプリが止まっていて送れなかったものを、いま送る
+  try {
+    const late = await flushPending();
+    if (late) toast(`前にアプリ（Python）に繋がらなかったことを、ログに${late}件残しました。理由は「ログ」で見られます。`,
+      "info", 9000, { label: "ログで見る", run: () => { showTab("logs"); loadList(); } });
+  } catch (e) { /* 送れなくてよい */ }
+  try { setBadge((await api("GET", "/api/log/open")).open_errors); } catch (e) { /* 出せなくてよい */ }
   if (!current || !current.loaded) $("yyyymm").focus();
 })();
