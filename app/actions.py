@@ -1,0 +1,346 @@
+"""利用者の操作（窓のボタン1つぶん）── 画面の部品を知らない層
+
+窓（`desktop/`）はここを呼んで、返ってきた形を並べるだけ。業務の判断はすべて
+ここから先（services・repositories）で行う。試験もここを呼んで確かめる。
+
+断るときは `ops.Refused`（文言はそのまま利用者に見せる）。記録（操作・断り・エラー）は
+呼ぶ側が `ops.perform` で包んで残す。
+
+| 操作 | 関数 | 元（ブラウザー版の API） |
+| --- | --- | --- |
+| いまの状態 | `state_view` | GET /api/state |
+| 取込を始める | `start_import` | POST /api/month/load |
+| キャンセル一覧・理由付き登録 | `rows_view` | GET /api/cancels・/api/reasoned |
+| ロット履歴 | `lot` | GET /api/lot |
+| CSV に保存 | `export` | POST /api/export |
+| フォルダーを開く | `open_folder` | POST /api/open-folder |
+| 置き場所 | `settings_view`・`check_places`・`save_places` | /api/settings |
+| ログ | `log_list`・`log_sheet`・`save_analysis`・`export_log_csv` | /api/log/* |
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+from app import config
+from app.repositories import csv_store
+from app.services import cancels, collect, lot_history, places, state
+from app_core import event_log, jobs, user_settings
+from app_core import event_rules as rule
+from app_core.logging_utils import get_logger
+from app_core.ops import Refused
+
+log = get_logger("actions")
+
+
+# ------------------------------------------------------------------
+# 取込
+# ------------------------------------------------------------------
+class _Outcome:
+    """取込の結果（jobs が summary() と ok を見る）。"""
+
+    def __init__(self, ok: bool, text: str) -> None:
+        self.ok = ok
+        self._text = text
+
+    def summary(self) -> str:
+        return self._text
+
+
+def start_import(yyyymm_text: object) -> jobs.Job:
+    """取込を別スレッドで始めて、すぐ戻る。進み具合は `jobs.get_registry()` で見る。"""
+    try:
+        yyyymm = collect.validate_month(yyyymm_text)
+    except collect.CollectError as exc:
+        raise Refused(str(exc), code=exc.code, field="yyyymm") from exc
+
+    def work(progress) -> _Outcome:
+        try:
+            result = collect.run(yyyymm, progress)
+        except collect.CollectError as exc:
+            log.info("取込を止めました（%s）: %s", yyyymm, exc)
+            return _Outcome(False, str(exc))
+        state.set_result(result)
+        found = state.cancel_list()
+        reasoned = state.reasoned_list()
+        return _Outcome(True, f"{result.files}ファイルを取り込みました。"
+                              f"キャンセル {len(found.rows) if found else 0}件・"
+                              f"理由付き登録 {len(reasoned.rows) if reasoned else 0}件")
+
+    try:
+        return jobs.get_registry().start("collect", f"{yyyymm[:4]}年{yyyymm[4:]}月分の取込", work)
+    except jobs.JobBusy as exc:
+        raise Refused(f"{exc.running.label}の途中です。終わるまでお待ちください。", code="busy") from exc
+
+
+# ------------------------------------------------------------------
+# いまの状態
+# ------------------------------------------------------------------
+@dataclass
+class DayRow:
+    file: str
+    sheet: str
+    rows: int
+    registrations: int
+    continuations: int
+    cancels: int
+    reasoned: int
+    period: str
+
+
+@dataclass
+class StateView:
+    loaded: bool
+    settings: config.Settings
+    yyyymm: str = ""
+    month_label: str = ""
+    files: int = 0
+    period: tuple = ("", "")
+    loaded_at: str = ""
+    cancel_count: int = 0
+    reasoned_count: int = 0
+    days: list = None          # list[DayRow]
+    changed: list = None       # 取り込んだあとで変わった元ファイル
+
+    @property
+    def chips(self) -> list[str]:
+        if not self.loaded:
+            return ["まだ取り込んでいません"]
+        out = [self.month_label, f"{self.files}ファイル"]
+        if self.period[0]:
+            out.append(f"記録 {self.period[0][5:16]} 〜 {self.period[1][5:16]}")
+        out.append(f"取込 {self.loaded_at}")
+        return out
+
+
+def state_view() -> StateView:
+    settings = config.load()
+    result = state.current()
+    if result is None:
+        return StateView(loaded=False, settings=settings, days=[], changed=[])
+    first, last = result.period
+    found, reasoned = state.cancel_list(), state.reasoned_list()
+    days = []
+    for d in result.days:
+        if d.first_at:
+            period = f"{d.first_at[5:]} 〜 {d.last_at[5:]}"
+        else:
+            period = "記録なし" if d.has_sheet else "シートがありません"
+        days.append(DayRow(d.file_name, d.sheet_name, max(0, d.last_row - 5), d.registrations,
+                           d.continuations, d.cancels, d.reasoned, period))
+    return StateView(
+        loaded=True, settings=settings, yyyymm=result.yyyymm,
+        month_label=f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分", files=result.files,
+        period=(first, last),
+        loaded_at=datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
+        cancel_count=len(found.rows) if found else 0,
+        reasoned_count=len(reasoned.rows) if reasoned else 0,
+        days=days, changed=collect.changed_files(result, settings))
+
+
+# ------------------------------------------------------------------
+# キャンセル一覧・理由付き登録・ロット履歴
+# ------------------------------------------------------------------
+def rows_view(kind: str) -> Optional[cancels.CancelList]:
+    """"cancels"（キャンセル一覧）か "reasoned"（理由付き登録）。取り込む前は None。"""
+    if kind == "cancels":
+        return state.cancel_list()
+    if kind == "reasoned":
+        return state.reasoned_list()
+    raise ValueError(kind)
+
+
+def lot(keyword: object) -> lot_history.LotHistory:
+    try:
+        return state.lot(keyword)
+    except lot_history.LotError as exc:
+        raise Refused(str(exc), code=exc.code, field="no") from exc
+
+
+def export(kind: str, no: str = "") -> tuple[Path, int]:
+    """CSV に保存（ダウンロードではなく、保存先のフォルダーへ書く）。書いた場所と行数を返す。"""
+    result = state.current()
+    if result is None:
+        raise Refused("先に「取込」で年月を指定して取り込んでください。", code="not_loaded")
+    settings = config.load()
+    if kind in ("cancels", "reasoned"):
+        found = rows_view(kind)
+        header = found.header.to_json()
+        rows = [r.values for r in found.rows]
+        base = f"{'キャンセル一覧' if kind == 'cancels' else '理由付き登録'}_{result.yyyymm}"
+    elif kind == "lot":
+        history = lot(no)
+        header = history.header.to_json()
+        rows = [r["values"] for r in history.table()]
+        base = f"ロット履歴_{history.keyword}_{result.yyyymm}"
+    else:
+        raise Refused("保存するものを選んでください。", code="kind")
+    try:
+        path = csv_store.write(settings.export_dir, base, header, rows)
+    except csv_store.ExportError as exc:
+        raise Refused(str(exc), code="export_failed") from exc
+    log.info("CSV に保存しました: %s（%d行）", path, len(rows))
+    return path, len(rows)
+
+
+def open_folder(which: str) -> Path:
+    """エクスプローラーでフォルダーを開く（Windows のみ）。元フォルダは作らない（読むだけ）。"""
+    settings = config.load()
+    folders = {"export": settings.export_dir, "log": settings.log_dir, "source": settings.source_dir}
+    if which not in folders:
+        raise Refused("開くフォルダーを選んでください。", code="which")
+    folder = folders[which]
+    if not hasattr(os, "startfile"):
+        raise Refused(f"このPCではフォルダーを開けません。場所: {folder}", code="unsupported")
+    try:
+        if which != "source":
+            folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(folder))  # type: ignore[attr-defined]
+    except OSError as exc:
+        raise Refused(f"{folder} を開けませんでした（{exc}）。", code="open_failed") from exc
+    return folder
+
+
+# ------------------------------------------------------------------
+# 置き場所（設定）
+# ------------------------------------------------------------------
+def settings_view() -> dict:
+    s = config.load()
+    chosen = user_settings.load()
+    current = {"source_dir": s.source_dir, "export_dir": s.export_dir, "log_dir": s.log_dir}
+    rows = []
+    for key, (label, env) in config.PLACES.items():
+        origin = s.origins.get(key, "default")
+        rows.append({
+            "key": key, "label": label, "value": chosen.get(key, ""), "path": str(current[key]),
+            "origin": origin, "origin_label": config.ORIGIN_LABELS.get(origin, origin),
+            "default": s.defaults.get(key, ""), "env": env if origin == "env" else "",
+        })
+    return {"places": rows, "file": str(user_settings.path()),
+            "problem": s.load_error, "log": event_log.status()}
+
+
+def _clean_values(values: dict) -> dict:
+    # エクスプローラーの「パスのコピー」の引用符は取って残す
+    return {key: places.clean(values.get(key)) for key in config.PLACES if key in values}
+
+
+def check_places(values: dict) -> list[places.Check]:
+    return places.check_all(_clean_values(values))
+
+
+def save_places(values: Optional[dict] = None, *, force: bool = False, reset: bool = False) -> dict:
+    """保存する。使えない場所は `Refused`（extra に checks と can_force）。"""
+    before = config.load()
+    if reset:
+        clean = {key: "" for key in config.PLACES}
+    else:
+        clean = _clean_values(values or {})
+        if not clean:
+            raise Refused("保存する置き場所がありません。", code="values")
+    checks = places.check_all({**user_settings.load(), **clean}, prepare=True)
+    checks = [c for c in checks if c.key in clean]
+    bad = [c for c in checks if c.level == places.BAD]
+    hard = [c for c in bad if c.key != "source_dir"]
+    # 既定に戻すときは、元フォルダは config/ainput.json の値（全端末の既定）を信じる
+    if hard or (bad and not (force or reset)):
+        first = (hard or bad)[0]
+        raise Refused(f"{first.label}: {first.text}", code="place", field=first.key,
+                      checks=checks, can_force=not hard)
+    try:
+        saved = user_settings.save(clean)
+    except OSError as exc:
+        raise Refused(f"設定を保存できませんでした（{exc}）。", code="save_failed") from exc
+    after = config.load()
+    changes = []
+    for key, (label, _env) in config.PLACES.items():
+        old, new = str(getattr(before, key)), str(getattr(after, key))
+        if old != new:
+            changes.append(f"{label}: {old} → {new}")
+    if before.log_dir != after.log_dir:
+        event_log.reset()
+    message = "置き場所を保存しました。" if changes else "置き場所は変わっていません。"
+    if changes:
+        log.info("置き場所を変えました（%s）: %s", saved, " / ".join(changes))
+        event_log.note(" / ".join(changes), label="置き場所を変えました")
+    locked = [r["label"] for r in settings_view()["places"] if r["origin"] == "env"]
+    if locked:
+        message += f"（{'、'.join(locked)}は環境変数で決まっているので、そちらが使われます）"
+    return {"message": message, "changes": changes, "checks": checks}
+
+
+# ------------------------------------------------------------------
+# ログ
+# ------------------------------------------------------------------
+#: 一覧の既定の期間（日）と、いちどに読む最大の期間（日）
+DEFAULT_DAYS = 7
+MAX_DAYS = 93
+
+
+def log_period(start_text: str = "", end_text: str = "") -> tuple[date, date]:
+    today = date.today()
+    try:
+        end = date.fromisoformat(str(end_text or today.isoformat()).strip())
+    except ValueError:
+        end = today
+    try:
+        start = date.fromisoformat(str(start_text or "").strip()) if str(start_text or "").strip() \
+            else end - timedelta(days=DEFAULT_DAYS - 1)
+    except ValueError:
+        start = end - timedelta(days=DEFAULT_DAYS - 1)
+    if start > end:
+        start, end = end, start
+    if (end - start).days >= MAX_DAYS:
+        start = end - timedelta(days=MAX_DAYS - 1)
+    return start, end
+
+
+def log_list(*, start: str = "", end: str = "", scope: str = rule.DEFAULT_SCOPE,
+             terminal: str = "", text: str = "") -> dict:
+    first, last = log_period(start, end)
+    scope = scope if scope in rule.SCOPES else rule.DEFAULT_SCOPE
+    records = event_log.load(first, last)
+    picked = rule.select(records, scope=scope, terminal=terminal, text=text)
+    notes = event_log.analyses()
+    counts = {key: sum(1 for r in records if r.get("kind") in kinds) for key, kinds in rule.SCOPES.items()}
+    return {
+        "rows": [rule.list_row(r, notes.get(str(r.get("id", "")))) for r in picked],
+        "start": first.isoformat(), "end": last.isoformat(), "scope": scope,
+        "counts": counts, "terminals": event_log.terminals(records),
+        "status": event_log.status(), "open_errors": event_log.open_errors(),
+    }
+
+
+def log_sheet(event_id: str) -> dict:
+    event_id = str(event_id or "").strip().upper()
+    target, records = event_log.find(event_id)
+    if target is None:
+        raise Refused(f"番号 {event_id} の記録が見つかりません"
+                      "（番号の打ち間違いか、ログの置き場所を変える前の記録です）。", code="not_found")
+    return rule.sheet(target, rule.timeline(records, target), event_log.analyses().get(event_id))
+
+
+def save_analysis(event_id: str, body: dict) -> dict:
+    target, records = event_log.find(event_id)
+    if target is None:
+        raise Refused(f"番号 {event_id} の記録が見つかりません。", code="not_found")
+    note = event_log.save_analysis(event_id, body)
+    log.info("なぜなぜを残しました: %s (%s)", event_id, rule.STATUS_LABELS.get(note["status"], ""))
+    return rule.sheet(target, rule.timeline(records, target), note)
+
+
+def export_log_csv(*, start: str = "", end: str = "", scope: str = rule.DEFAULT_SCOPE,
+                   terminal: str = "", text: str = "") -> tuple[Path, int]:
+    first, last = log_period(start, end)
+    records = rule.select(event_log.load(first, last), scope=scope if scope in rule.SCOPES else rule.DEFAULT_SCOPE,
+                          terminal=terminal, text=text, limit=100_000)
+    if not records:
+        raise Refused("この絞り込みでは1件もありません。", code="empty")
+    try:
+        path = event_log.export_csv(records, event_log.analyses())
+    except OSError as exc:
+        raise Refused(f"CSVを書けませんでした: {exc}", code="write_failed") from exc
+    return path, len(records)

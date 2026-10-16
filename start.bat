@@ -12,7 +12,6 @@ rem  原因を見るためのもので、コンソールを開いたまま経過を表示します。
 rem
 rem      start.bat                ふつうに起動（コンソール付き）
 rem      start.bat --check        環境の確認だけして終わる
-rem      start.bat --no-browser   ブラウザーを開かない
 rem ===================================================================
 setlocal
 
@@ -43,7 +42,7 @@ if errorlevel 1 (
 echo.
 echo === 起動 ===
 echo この窓を閉じるとアプリが終了します。
-echo 終了するときは stop.bat を実行するか、画面の「終了」を押してください。
+echo 終了するときは、アプリの窓を閉じるか、stop.bat を実行してください。
 echo.
 python "%~dp0start_app.py" %*
 if errorlevel 1 (

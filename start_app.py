@@ -1,28 +1,23 @@
 #!/usr/bin/env python3
 """Python 側の起動開始点（基盤仕様書 2.5）
 
-業務の処理はここに書かない。python-web-tools の start_app.py と同じ流れで、
-Flask・waitress の確認だけを除いている（標準ライブラリだけで動くため）。
+業務の処理はここに書かない。VER2.0.0 から、ブラウザーではなく Python の窓（tkinter）を開く。
 
     Start.vbs（通常）/ start.bat（診断）
         └─ start_app.py            ← ここ
-             ├─ 実行環境の確認      （Python の版・ローカル領域に書けるか・設定）
-             ├─ launch_guard        （多重起動の判定・ポート選び）
-             ├─ server              （待機画面で先に待ち受け → 本体へ引き継ぎ）
-             └─ ブラウザーを開く
+             ├─ 実行環境の確認      （Python の版・tkinter・ローカル領域に書けるか・設定）
+             ├─ launch_guard        （多重起動の判定。動いていれば、その窓を前に出して終わる）
+             └─ desktop.main        （窓を開いて、閉じるまで待つ）
 
 使い方:
 
-    python start_app.py                ふつうに起動する
-    python start_app.py --no-browser   ブラウザーを開かない（ランチャー・検証用）
-    python start_app.py --check        環境の確認だけして終わる（診断用）
+    python start_app.py            ふつうに起動する
+    python start_app.py --check    環境の確認だけして終わる（診断用）
 """
 from __future__ import annotations
 
 import argparse
 import os
-import secrets
-import signal
 import sys
 import threading
 import time
@@ -35,10 +30,6 @@ if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
 MIN_PYTHON = (3, 9)
-EXIT_WAIT_SEC = 6.0
-# 本体を組み立てられなかったとき、待機画面で理由を出しておく長さ（秒）。
-# そのあいだも stop.bat で止まる。過ぎたら自分で終わる（フォルダを掴んだまま残らない）
-FAILED_WAIT_SEC = 120.0
 
 
 class StartupError(RuntimeError):
@@ -83,8 +74,18 @@ def check_local_area() -> Path:
                            "このフォルダーの権限か、ディスクの空きを確かめてください。") from exc
 
 
+def check_tkinter() -> None:
+    """窓を出す部品（tkinter）があるか。Python の入れ方によっては抜けている。"""
+    try:
+        import tkinter  # noqa: F401
+    except ImportError as exc:
+        raise StartupError(f"tkinter（窓を出す部品）がありません: {exc}",
+                           "Python を入れ直すとき「tcl/tk and IDLE」に印を付けてください。") from exc
+
+
 def run_environment_checks() -> None:
     check_python_version()
+    check_tkinter()
     point_pycache_to_local()
     check_local_area()
 
@@ -176,12 +177,10 @@ def install_crash_hooks() -> None:
         pass
 
 
-def start(*, open_browser: bool = True) -> int:
+def start() -> int:
     import launch_guard
-    from app_core import app_config, idle_exit, jobs, logging_utils
-    from server import AppServer, BootApp, Handover
+    from app_core import app_config, control, event_log, logging_utils
 
-    from app_core import event_log
     boot_at = time.monotonic()
     logging_utils.cleanup_old_logs()
     install_crash_hooks()
@@ -194,132 +193,56 @@ def start(*, open_browser: bool = True) -> int:
             break
         result = launch_guard.check_existing()
         if not result.should_start:
-            log().info("すでに起動しています。画面を開きます: %s（%s）", result.url, result.reason)
-            if open_browser and result.url:
-                webbrowser.open(result.url)
+            log().info("新しく起動しません: %s", result.reason)
+            if not result.shown:
+                raise StartupError(f"{result.reason}（pid {result.existing.pid if result.existing else '?'}）",
+                                   "stop.bat（だめなら stop.bat --force）で止めてから、もう一度起動してください。")
             return 0
     else:
         raise StartupError("起動の準備ができませんでした（ロックを取れません）",
                            "stop.bat で止めてから、もう一度起動してください。")
 
-    port = launch_guard.pick_port()
-    if port is None:
-        launch_guard.remove_lock(only_pid=os.getpid())
-        raise StartupError(f"使えるポートがありません（{app_config.port_candidates()}）",
-                           "ほかのアプリが使っています。config/app.json の port を変えてください。")
-
-    token = secrets.token_urlsafe(24)
-    boot = BootApp(port, token)
-    handover = Handover(boot)
+    reason = ""
     try:
-        srv = AppServer(handover, app_config.host(), port)
-    except OSError as exc:
-        launch_guard.remove_lock(only_pid=os.getpid())
-        raise StartupError(f"ポート {port} で待ち受けを始められません: {exc}",
-                           "少し待ってからもう一度起動してください。") from exc
-    thread = srv.run_in_background()
-    launch_guard.write_lock(launch_guard.build_lock_info(port, token))
-    url = f"http://127.0.0.1:{port}/"
-    if open_browser:
-        webbrowser.open(url)
-    log().info("待機画面まで %.2f秒", time.monotonic() - boot_at)
-
-    stop_event = threading.Event()
-
-    stop_reason = {"text": ""}
-
-    def request_stop(reason: str = "") -> None:
-        if not stop_event.is_set():
-            stop_reason["text"] = reason or "停止の要求"
-            # **止めることを先に決める。** 記録が書けなくても（部品が欠けていても）止まる
-            stop_event.set()
-            try:
-                log().info("終了します（%s）", stop_reason["text"])
-                event_log.note(f"終了します（{stop_reason['text']}）", label="アプリの終了")
-            except Exception:  # noqa: BLE001 - 記録で止まるのを妨げない
-                pass
-
-    def idle_stop() -> None:
-        watch = idle_exit.get()
-        why = watch.last_reason if watch is not None else ""
-        request_stop(f"自動終了: {why or '画面が無くなった'}")
-
-    # 本体を組み立てる前に、止める口を開けておく。組み立てに失敗して待機画面で理由を
-    # 出しているあいだも、stop.bat（POST /api/shutdown）と終了のシグナルで止まれるように
-    boot.on_shutdown = request_stop
-    _install_signal_handlers(request_stop)
-    previous = check_previous_run()
-    write_run_mark()
-    try:
-        boot.mark_stage("画面を準備しています")
-        import app
-        registry = jobs.get_registry()
-        webapp = app.create_app(token=token, port=port, on_shutdown=request_stop,
-                                started_at=time.time())
-        handover.install(webapp)
-        idle_exit.install(idle_stop, registry.is_busy)
-        log().info("準備ができました（起動から %.2f秒）", time.monotonic() - boot_at)
+        control.clear()
+        previous = check_previous_run()
+        write_run_mark()
+        try:
+            import app
+            app.connect_event_log()
+        except Exception:  # noqa: BLE001 - 本体が欠けている。理由は窓に出す（desktop.main）
+            log().exception("本体の準備に失敗しました（記録の置き場所をつなげません）")
         if previous:
             log().warning(previous)
-        event_log.note(f"起動しました（{app_config.version_label()}・ポート {port}・PID {os.getpid()}・"
-                       f"{time.monotonic() - boot_at:.1f}秒）", label="アプリの起動")
-    except Exception as exc:  # noqa: BLE001 - 理由を待機画面に出す
-        log().exception("本体の準備に失敗しました")
-        boot.mark_error(f"本体の準備に失敗しました: {exc}\nログ: {app_config.local_dir('logs')}")
-        # 待機画面に理由が出るよう、しばらく待ち受けを残す（stop.bat が来たらすぐ止まる）
-        stop_event.wait(FAILED_WAIT_SEC)
-        srv.stop()
-        thread.join(timeout=EXIT_WAIT_SEC)
-        launch_guard.remove_lock(only_pid=os.getpid())
-        write_run_mark(ended=stop_reason["text"] or "本体の準備に失敗した")
-        log().info("終了しました（本体の準備に失敗したため）")
-        if thread.is_alive():
-            import logging
-            logging.shutdown()
-            os._exit(1)
-        return 1
+        from desktop import main as desktop
 
-    try:
-        while not stop_event.wait(0.5):
-            if not thread.is_alive():
-                break
-    except KeyboardInterrupt:
-        request_stop("Ctrl+C")
-    finally:
-        if not stop_reason["text"]:
-            # 待ち受けのスレッドが先に止まった（思わぬ止まり方）
-            log().warning("待ち受けが止まったので終了します")
-        srv.stop()
-        thread.join(timeout=EXIT_WAIT_SEC)
-        launch_guard.remove_lock(only_pid=os.getpid())
-        write_run_mark(ended=stop_reason["text"] or "待ち受けが止まった")
-        event_log.flush(3.0)
-        log().info("終了しました")
-    if thread.is_alive():
-        import logging
-        logging.shutdown()
-        os._exit(0)
-    return 0
+        def ready() -> None:
+            launch_guard.write_lock(launch_guard.build_lock_info(ready=True))
+            log().info("窓を開きました（起動から %.2f秒）", time.monotonic() - boot_at)
+            event_log.note(f"起動しました（{app_config.version_label()}・PID {os.getpid()}・"
+                           f"{time.monotonic() - boot_at:.1f}秒）", label="アプリの起動")
 
-
-def _install_signal_handlers(request_stop) -> None:
-    def handler(signum, _frame):
-        request_stop(f"シグナル {signum}")
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
-        sig = getattr(signal, name, None)
-        if sig is None:
-            continue
         try:
-            signal.signal(sig, handler)
-        except (ValueError, OSError):
+            reason = desktop.run(on_ready=ready)
+        except desktop.DesktopUnavailable as exc:
+            raise StartupError(str(exc), "画面のある状態で起動してください。") from exc
+    finally:
+        launch_guard.remove_lock(only_pid=os.getpid())
+        write_run_mark(ended=reason or "起動の途中で終わった")
+        try:
+            event_log.note(f"終了しました（{reason or '起動の途中で終わった'}）", label="アプリの終了")
+            event_log.flush(3.0)
+        except Exception:  # noqa: BLE001 - 記録で終わるのを妨げない
             pass
+        log().info("終了しました（%s）", reason or "起動の途中で終わった")
+    return 0
 
 
 # ------------------------------------------------------------------
 # 3. 失敗の伝え方
 # ------------------------------------------------------------------
 def report_failure(error: StartupError, *, open_browser: bool) -> None:
-    """コンソールとブラウザーの両方に出す（Start.vbs ではコンソールが見えないため）。"""
+    """コンソールと、窓（出せなければブラウザー）の両方に出す（Start.vbs ではコンソールが見えないため）。"""
     print(f"\n[エラー] {error}", file=sys.stderr)
     if error.hint:
         print(error.hint, file=sys.stderr)
@@ -334,10 +257,29 @@ def report_failure(error: StartupError, *, open_browser: bool) -> None:
         pass
     if not open_browser:
         return
+    if _message_box(str(error), error.hint, log_dir):
+        return
     try:
         webbrowser.open(_write_error_page(str(error), error.hint, log_dir).as_uri())
     except Exception as exc:  # noqa: BLE001
         print(f"（エラー画面を出せませんでした: {exc}）", file=sys.stderr)
+
+
+def _message_box(message: str, hint: str, log_dir: str) -> bool:
+    """窓で知らせる。tkinter が無い・画面が無いときは False（ブラウザーで出す）。"""
+    if os.environ.get("AINPUT_NO_DIALOG"):
+        return False
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("アイカス実績照会 ── 起動できませんでした",
+                             f"{message}\n\n{hint}\n\nログの場所: {log_dir}".strip(), parent=root)
+        root.destroy()
+        return True
+    except Exception:  # noqa: BLE001 - 出せなければブラウザーへ
+        return False
 
 
 def _write_error_page(message: str, hint: str, log_dir: str) -> Path:
@@ -376,11 +318,11 @@ def _write_error_page(message: str, hint: str, log_dir: str) -> Path:
 # ------------------------------------------------------------------
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="アイカス実績照会を起動する")
-    parser.add_argument("--no-browser", action="store_true",
-                        help="ブラウザーを開かない（ランチャーが自分の画面を開くとき・検証用）")
+    # VER1 までの引数。窓の版では意味が無いが、渡されても起動できるように受けて捨てる
+    parser.add_argument("--no-browser", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--check", action="store_true", help="実行環境の確認だけして終わる（診断用）")
     args = parser.parse_args(argv)
-    open_browser = not args.no_browser
+    open_browser = True  # 起動に失敗したときだけ、理由をブラウザーで見せる（窓が出せないこともあるため）
     try:
         run_environment_checks()
     except StartupError as exc:
@@ -391,13 +333,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(describe_environment())
         return 0
     try:
-        return start(open_browser=open_browser)
+        return start()
     except StartupError as exc:
         report_failure(exc, open_browser=open_browser)
         return 1
     except KeyboardInterrupt:
         print("\n中断しました")
         return 0
+    except Exception as exc:  # noqa: BLE001 - pythonw では黙って落ちると何も見えない。理由を出す
+        try:
+            log().exception("起動の途中で思わぬエラー")
+        except Exception:  # noqa: BLE001
+            pass
+        report_failure(StartupError(f"起動の途中で思わぬエラーが起きました: {exc}",
+                                    "アプリのフォルダーを置き直してから、もう一度起動してください。"),
+                       open_browser=open_browser)
+        return 1
 
 
 if __name__ == "__main__":

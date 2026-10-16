@@ -1,4 +1,4 @@
-"""置き場所（元フォルダ・CSV の保存先・ログの置き場所）を確かめる・選ぶ
+"""置き場所（元フォルダ・CSV の保存先・ログの置き場所）を確かめる
 
 「設定」の画面から使う。**保存する前に**、その場所が使えるかを確かめて、
 使えないなら理由を言う（打ち間違いを黙って保存すると、次の取込で初めて気づく）。
@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 import threading
 import uuid
 from dataclasses import asdict, dataclass
@@ -28,7 +26,7 @@ from typing import Callable, Optional
 from app import config
 
 CHECK_TIMEOUT_SEC = 8.0
-BROWSE_TIMEOUT_SEC = 600
+
 
 OK, WARN, BAD = "ok", "warn", "bad"
 
@@ -190,67 +188,3 @@ def check_all(values: dict, *, prepare: bool = False) -> list[Check]:
         if "source_dir" in values else settings.source_dir
     return [check(key, values.get(key, ""), settings=settings, prepare=prepare, source_dir=source)
             for key in config.PLACES]
-
-
-# ------------------------------------------------------------------
-# フォルダーを選ぶ画面（tkinter。標準ライブラリ）
-# ------------------------------------------------------------------
-# サーバーのスレッドで tkinter を動かすと固まることがあるので、別の Python で出す。
-# 出すのは**このPCの画面**（サーバーは同じPCで動いている）。最前面に出す。
-_BROWSE_SCRIPT = r"""
-import sys
-import tkinter as tk
-from tkinter import filedialog
-root = tk.Tk()
-root.withdraw()
-root.attributes("-topmost", True)
-root.update()
-path = filedialog.askdirectory(parent=root, initialdir=sys.argv[1] or None,
-                               title=sys.argv[2], mustexist=False)
-root.destroy()
-sys.stdout.buffer.write((path or "").encode("utf-8"))
-"""
-
-_browse_lock = threading.Lock()
-
-
-def _run_dialog(initial: str, title: str) -> str:
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    # 作業フォルダーをアプリのフォルダーにしない（開いたまま残ると、アプリのフォルダーを消せなくなる）
-    import tempfile
-    done = subprocess.run([sys.executable, "-I", "-c", _BROWSE_SCRIPT, initial, title],
-                          capture_output=True, timeout=BROWSE_TIMEOUT_SEC, creationflags=flags,
-                          cwd=tempfile.gettempdir())
-    if done.returncode != 0:
-        tail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
-        raise PlaceError(f"フォルダーを選ぶ画面を出せませんでした（{tail[0]}）。"
-                         "パスを欄に直接入れてください。", "browse")
-    return done.stdout.decode("utf-8", "replace").strip()
-
-
-#: 試験で差し替える
-dialog_runner: Callable[[str, str], str] = _run_dialog
-
-
-def browse(key: str, initial: str = "") -> str:
-    """フォルダーを選んでもらう。やめたら空文字。"""
-    if key not in config.PLACES:
-        raise PlaceError(f"知らない置き場所です: {key}", "key")
-    if not _browse_lock.acquire(blocking=False):
-        raise PlaceError("フォルダーを選ぶ画面がもう開いています（ほかの窓の裏に隠れていないか"
-                         "確かめてください）。", "busy")
-    try:
-        start = clean(initial) or str(config.resolve("", key))
-        try:
-            ok, _ = _within(2.0, lambda: Path(start).is_dir())
-        except OSError:
-            ok = False
-        chosen = dialog_runner(start if ok else "", f"{config.PLACES[key][0]}を選ぶ")
-    except subprocess.TimeoutExpired as exc:
-        raise PlaceError("フォルダーを選ぶ画面が長く開いたままだったので閉じました。", "browse") from exc
-    except OSError as exc:
-        raise PlaceError(f"フォルダーを選ぶ画面を出せませんでした（{exc}）。"
-                         "パスを欄に直接入れてください。", "browse") from exc
-    finally:
-        _browse_lock.release()
-    return os.path.normpath(chosen) if chosen else ""

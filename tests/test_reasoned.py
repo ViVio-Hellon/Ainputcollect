@@ -5,16 +5,12 @@ import time
 import unittest
 from pathlib import Path
 
-import app as app_module
-from app import config
+from app import actions, config
 from app.services import cancels, collect, state
 from app_core import jobs
-from app_core.web import call
 from tests import _xlsx_factory as F
 from tests._month import make_month, make_real_pattern
 
-PORT = 8796
-TOKEN = "reason-token"
 
 
 def settings_for(folder: Path) -> config.Settings:
@@ -63,40 +59,35 @@ class 抜き出し(unittest.TestCase):
         self.assertEqual(cancels.extract_reasoned(result).rows, [])
 
 
-class 画面のAPI(unittest.TestCase):
+class 操作(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.folder = make_real_pattern(Path(tempfile.mkdtemp()))
         os.environ["AINPUT_SOURCE_DIR"] = str(cls.folder)
         jobs.reset_registry(jobs.JobRegistry(store_path=Path(tempfile.mkdtemp()) / "jobs.json"))
         state.clear()
-        cls.web = app_module.create_app(token=TOKEN, port=PORT, started_at=time.time())
 
     @classmethod
     def tearDownClass(cls):
         os.environ.pop("AINPUT_SOURCE_DIR", None)
         state.clear()
 
-    def req(self, method, path, body=None):
-        return call(self.web, method, path, port=PORT, token=TOKEN, body=body)
-
     def test_取込前は空_取り込むと一覧とCSV(self):
-        self.assertFalse(self.req("GET", "/api/reasoned").json()["loaded"])
-        self.assertEqual(self.req("POST", "/api/collect", {"yyyymm": "202610"}).status, 202)
+        self.assertIsNone(actions.rows_view("reasoned"))
+        actions.start_import("202610")
         for _ in range(200):
             if jobs.get_registry().running() is None:
                 break
             time.sleep(0.05)
-        data = self.req("GET", "/api/reasoned").json()
-        self.assertEqual((data["loaded"], data["count"], data["lots"]), (True, 1, ["L7033R0"]))
-        s = self.req("GET", "/api/state").json()
-        self.assertEqual((s["cancel_count"], s["reasoned_count"]), (1, 1))
-        self.assertEqual(s["days"][0]["reasoned"], 1)
+        data = actions.rows_view("reasoned").to_json()
+        self.assertEqual((data["count"], data["lots"]), (1, ["L7033R0"]))
+        view = actions.state_view()
+        self.assertEqual((view.cancel_count, view.reasoned_count), (1, 1))
+        self.assertEqual(view.days[0].reasoned, 1)
         self.assertIn("理由付き登録 1件", jobs.get_registry().recent()[0].summary)
-        saved = self.req("POST", "/api/export", {"kind": "reasoned"}).json()
-        path = Path(saved["path"])
+        path, rows = actions.export("reasoned")
         self.assertTrue(path.name.startswith("理由付き登録_202610"))
-        self.assertEqual(saved["rows"], 1)
+        self.assertEqual(rows, 1)
         self.assertIn("L7033R0", path.read_text(encoding="utf-8-sig"))
 
 

@@ -14,7 +14,7 @@ ViVio-Hellon/vba-daily-report-python-migration の `nippou/logic/event_log.py`
     起きたこと      … いつ・どの端末・どの画面・何をした（操作）・何と出た
     直接の原因      … 例外の種類と文・**コードのどこで**（ファイル:行）
     そのときの状態  … 取り込んでいた月・版
-    それまでの経過  … 同じ画面（タブ）で、その前に何をしていたか（操作の並び）
+    それまでの経過  … 同じ窓で、その前に何をしていたか（操作の並び）
 
 1件ずつに**番号**を付ける（`E1016-1253-7KX`）。画面のエラーにも同じ番号を
 出すので、「この番号のエラーが出た」と言ってもらえば記録の1件に辿れる。
@@ -22,7 +22,7 @@ ViVio-Hellon/vba-daily-report-python-migration の `nippou/logic/event_log.py`
 【この層の約束】
 ここは**純粋**。ファイルも時計も触らない。記録の形・入力の要約・番号の作り方・
 経過の拾い方・なぜなぜシートの組み立てだけを持つ。書く・読むのは `event_log.py`、
-要求から拾うのは `web.py`。
+操作から拾うのは `ops.py`。
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from typing import Any, Iterable, Optional, Sequence
 # 種類 ── **一覧で絞り込む単位**。文言から推し量らない
 # ------------------------------------------------------------------
 KIND_ERROR = "error"       # 予期しないエラー（サーバー）。番号を画面に出す
-KIND_CLIENT = "client"     # 画面（ブラウザー）のエラー・アプリに繋がらなかった
+KIND_CLIENT = "client"     # 画面のエラー（VER1 のブラウザー版の記録。窓の版では出ない）
 KIND_WARN = "warn"         # 記録に残った警告（読めない・書けない など）
 KIND_REFUSED = "refused"   # 業務としての断り（4xx）。**なぜできなかったか**
 KIND_OP = "op"             # 操作（押した・開いた）。経過を辿るためのもの
@@ -198,95 +198,6 @@ def where_in_code(frames: Sequence[tuple[str, int, str]], roots: Sequence[str]) 
 
 
 # ------------------------------------------------------------------
-# 操作の呼び名 ── 経過を**人が読める言葉**で並べる
-# ------------------------------------------------------------------
-ACTION_LABELS: dict[tuple[str, str], str] = {
-    ("GET", "/"): "画面を開いた",
-    ("GET", "/api/lot"): "ロット履歴を探す",
-    ("POST", "/api/collect"): "取込を始める",
-    ("POST", "/api/month/load"): "取込を始める",
-    ("POST", "/api/diag"): "通信の確認",
-    ("POST", "/api/export"): "CSVに保存",
-    ("POST", "/api/open-folder"): "フォルダーを開く",
-    ("POST", "/api/settings"): "置き場所を保存",
-    ("POST", "/api/settings/check"): "置き場所を確かめる",
-    ("POST", "/api/settings/browse"): "フォルダーを選ぶ",
-    ("POST", "/api/shutdown"): "終了",
-    ("POST", "/api/log/client"): "画面のエラーを知らせた",
-    ("POST", "/api/log/csv"): "ログをCSVに書き出す",
-    ("POST", "/api/log/event/"): "なぜなぜを残す",
-    ("POST", "/api/log/"): "ログの操作",
-}
-
-#: 開いた画面として**ちょうど**その道のときだけ当てるもの（`/` がすべてに当たらないように）
-_EXACT = ("/", "/api/settings")
-
-
-def label_of(method: str, path: str) -> str:
-    """操作の呼び名。知らないものは道をそのまま返す。"""
-    method = (method or "").upper()
-    best = ""
-    label = ""
-    for (m, head), text in ACTION_LABELS.items():
-        if m != method:
-            continue
-        hit = path == head if head in _EXACT else path.startswith(head)
-        if hit and len(head) > len(best):
-            best, label = head, text
-    return label or f"{method} {path}".strip()
-
-
-def request_label(method: str, path: str, data: Any = None) -> str:
-    """要求の呼び名。**同じ道でも中身で意味が変わる**ものはここで言い分ける。"""
-    if path in ("/api/collect", "/api/month/load") and isinstance(data, dict) and data.get("yyyymm"):
-        return f"取込を始める（{data.get('yyyymm')}）"
-    if path == "/api/export" and isinstance(data, dict):
-        return {"cancels": "キャンセル一覧をCSVに保存",
-                "reasoned": "理由付き登録をCSVに保存",
-                "lot": "ロット履歴をCSVに保存"}.get(str(data.get("kind")), "CSVに保存")
-    if path == "/api/open-folder" and isinstance(data, dict) and data.get("which"):
-        return {"export": "CSVの保存先を開く", "log": "ログの置き場所を開く",
-                "source": "元フォルダを開く"}.get(str(data.get("which")), "フォルダーを開く")
-    if path == "/api/settings" and isinstance(data, dict) and data.get("reset"):
-        return "置き場所を既定に戻す"
-    return label_of(method, path)
-
-
-# ------------------------------------------------------------------
-# どの要求を残すか
-# ------------------------------------------------------------------
-#: 残さない道（心拍・見張り・進み具合）。**断りやエラーなら残す**
-QUIET_PATHS = frozenset({"/api/health", "/api/alive", "/api/jobs", "/api/log/client",
-                         "/api/seen", "/api/diag", "/favicon.ico"})
-_FILE_PREFIXES = ("/static/",)
-#: 操作としては残さない頭。**ログを見る操作そのもの**は経過に要らない
-_QUIET_PREFIXES = ("/api/log/events", "/api/log/event/")
-#: 読むだけの問い合わせ（GET /api/…）でも、利用者が押した操作として残すもの
-RECORDED_GETS = frozenset({"/api/lot"})
-
-
-def should_record(method: str, path: str, status: int, *, quiet: bool = False) -> bool:
-    """この要求を操作として残すか。
-
-        残す     … 押した操作（POST）・開いた画面・ロットを探した・**断りとエラーは全部**
-        残さない … 心拍や見張り・読むだけの問い合わせ（GET /api/…）・静的ファイル
-    """
-    method = method.upper()
-    if path == "/api/alive" and 400 <= status < 500:
-        # 閉じた古い画面の「さようなら」が、起動し直したアプリに断られただけ（画面は帯で知らせる）
-        return False
-    if status >= 400:
-        return not (status == 404 and path == "/favicon.ico")
-    if path.startswith(_FILE_PREFIXES) or path in QUIET_PATHS or quiet:
-        return False
-    if path.startswith(_QUIET_PREFIXES) and method == "GET":
-        return False
-    if method == "GET" and path.startswith("/api/"):
-        return path in RECORDED_GETS
-    return method in ("GET", "POST")
-
-
-# ------------------------------------------------------------------
 # 1件の形
 # ------------------------------------------------------------------
 #: 記録の欄。**この順でCSVにも出す**（人が読む順）
@@ -305,8 +216,7 @@ def make(kind: str, *, at: datetime, id: str = "", **fields: Any) -> dict[str, A
         if name in record and value is not None:
             record[name] = value
     if not record["label"] and record["action"]:
-        method, _, path = str(record["action"]).partition(" ")
-        record["label"] = label_of(method, path)
+        record["label"] = str(record["action"])
     record["message"] = clip(record["message"], MESSAGE_MAX)
     record["trace"] = clip(record["trace"], TRACE_MAX)
     return record

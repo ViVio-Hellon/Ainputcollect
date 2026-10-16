@@ -1,8 +1,9 @@
 """アプリ固有値の唯一の出どころ（`config/app.json` の読み取り）
 
-基盤仕様書 5.2 がアプリごとに決める値（アプリID・表示名・ポート・
+基盤仕様書 5.2 がアプリごとに決める値（アプリID・表示名・版・
 ローカル保存フォルダー名・監視レベル）を、ここ1か所に集める。
-起動基盤（start_app / launch_guard / server / process_manager）はここだけを見る。
+起動基盤（start_app / launch_guard / process_manager）はここだけを見る。
+VER2.0.0 から窓（tkinter）の版なので、ポートは持たない。
 業務の設定（元フォルダ・シート名など）は `app/config.py` が持つ。
 
 python-web-tools の `packaging_tool/app_config.py` から、モード（現場/資材）の
@@ -12,7 +13,7 @@ python-web-tools の `packaging_tool/app_config.py` から、モード（現場/
 【ローカル領域】（基盤仕様書 2.7 / 4.6）
 
     %LOCALAPPDATA%\\AinputCollect\\
-      runtime\\  … 起動中のPID・ポート・停止用の鍵（app.lock）
+      runtime\\  … 起動中のPID（app.lock）・窓への合図（control\\）・前回の起動
       logs\\     … 日ごとのログ・エラー記録
       pycache\\  … Python のキャッシュ
       cache\\    … 進捗の記録（jobs.json）など再取得できるもの
@@ -40,8 +41,7 @@ _FALLBACK: dict[str, Any] = {
     "version": "0.0.0",
     "monitor_level": 1,
     "local_dir_name": "AinputCollect",
-    "server": {"host": "127.0.0.1", "port": 8733, "port_retry": 3},
-    "monitoring": {"health_poll_seconds": 15, "job_poll_ms": 400},
+    "monitoring": {"job_poll_ms": 300},
 }
 
 _cache: Optional[dict[str, Any]] = None
@@ -95,7 +95,7 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
 # アプリの識別
 # ------------------------------------------------------------------
 def app_id() -> str:
-    """起動確認API（/api/health）で照合する識別子（基盤仕様書 2.3）。"""
+    """ロック（app.lock）で照合する識別子（基盤仕様書 2.3）。"""
     return str(load()["app_id"])
 
 
@@ -130,32 +130,8 @@ def monitor_level() -> int:
 
 
 # ------------------------------------------------------------------
-# サーバー
+# 窓
 # ------------------------------------------------------------------
-_LOOPBACK = ("127.0.0.1", "localhost")
-
-
-def host() -> str:
-    """待ち受けアドレス。127.0.0.1 以外は受け付けない（LAN から届かないようにする）。"""
-    value = str(load()["server"]["host"])
-    return value if value in _LOOPBACK else "127.0.0.1"
-
-
-def port() -> int:
-    return int(load()["server"]["port"])
-
-
-def port_candidates() -> list[int]:
-    """使用中だったときに順に試すポート。"""
-    base = port()
-    retry = max(0, int(load()["server"]["port_retry"]))
-    return [base + i for i in range(retry + 1)]
-
-
-def health_poll_seconds() -> int:
-    return int(load()["monitoring"]["health_poll_seconds"])
-
-
 def job_poll_ms() -> int:
     return int(load()["monitoring"]["job_poll_ms"])
 
@@ -204,7 +180,6 @@ def describe() -> str:
         f"設定ファイル  : {CONFIG_PATH}",
         f"アプリ本体    : {APP_ROOT}",
         f"ローカル領域  : {local_root()}",
-        f"ポート        : {port()}  候補 {port_candidates()}",
     ]
     if _load_error:
         lines.append(f"【注意】{_load_error} — 既定値で動いています")

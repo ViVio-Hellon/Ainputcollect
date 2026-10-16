@@ -1,8 +1,9 @@
-# アイカス実績照会 — VER1.2.2
+# アイカス実績照会 — VER2.0.0
 
 Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴のキャンセル照会）を、
-**Python の標準ライブラリだけ**で動くブラウザーのツールに移したものです。
-ラインPCに追加パッケージ（Flask など）を入れずに動きます（Python 3.9 以上）。
+**Python の標準ライブラリだけ**で動く窓（tkinter）のツールに移したものです。
+ラインPCに追加パッケージを入れずに動きます（Python 3.9 以上・tkinter）。
+VER1 はブラウザーで画面を出していましたが、VER2.0.0 から Python の窓に変えました（下の「VER2.0.0 で変えたこと」）。
 
 | できること | 元の VBA |
 | --- | --- |
@@ -10,7 +11,7 @@ Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴の�
 | 区分が `ｷｬﾝｾﾙ` の行の一覧と、選んだ行の詳細30項目を見る | 格納シート・フォーム ALoad のコンボ |
 | 区分が `ﾄｳﾛｸ` で理由が入った行（理由付き登録。キャンセルではない）を別の一覧に出す | （なし。Q16 の回答で追加） |
 | ロットNOで全部の日から探し、登録・キャンセル・2梱包目以降の行を新しい順に並べる | 摘出ボタン（摘出シート） |
-| 一覧・履歴を CSV に保存する（ブラウザーのダウンロードは使わず、決まったフォルダーへ書く） | （なし） |
+| 一覧・履歴を CSV に保存する（ダウンロードではなく、決まったフォルダーへ書く） | （なし） |
 | 「設定」で置き場所（元フォルダ・CSV の保存先・ログの置き場所）を画面から変える | 標準モジュールの定数 |
 | 「ログ」でエラーを番号で追い、なぜなぜシートを書く（共有フォルダーに置けば全端末を1つの一覧で） | （なし） |
 
@@ -34,6 +35,28 @@ Excel VBA のツール「アイカス実績.xlsm」（Aインプット履歴の�
 
 Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。202407 は 20240701〜20240731 のファイルで、
 記録はおおよそ 06/30 07時〜07/30 07時です。画面の上の帯に実際の期間を出します。
+
+## VER2.0.0 で変えたこと（ブラウザー → Python の窓）
+
+VER1 の不具合は、ほぼ全部ブラウザーと Python のあいだの通信で起きていました（取込の要求が拡張機能などに止められた・
+画面を開いたまま Python が先に終わる心配・ポートが変わる・起動に失敗したまま止まらない）。
+**窓の版には通信もポートも無い**ので、仕組みごと無くなります。
+
+| | VER1（ブラウザー） | VER2.0.0（窓） |
+| --- | --- | --- |
+| 画面 | ブラウザーのタブ | Python の窓（tkinter。標準ライブラリ） |
+| 通信 | 127.0.0.1 のポート 8733〜8736・鍵・心拍 | なし |
+| 終わり方 | 心拍が途切れたら自動終了 | 窓を閉じたら終わる（取込中は確かめる） |
+| 2回目の起動 | ブラウザーで同じ画面を開く | 動いている窓を前に出す |
+| stop.bat | `POST /api/shutdown` | 窓への合図（`%LOCALAPPDATA%\AinputCollect\runtime\control\` に置くファイル） |
+| 起動に失敗したとき | 待機画面に理由 | 窓に理由（stop.bat でも閉じる。10分で自動で閉じる） |
+| 思わぬエラー | 画面に番号 | 窓に番号と［ログで見る］（なぜなぜシートが開く） |
+
+業務の処理（読み取り・キャンセル一覧・理由付き登録・詳細30項目・ロット履歴・CSV・置き場所・ログ）は
+そのまま使い、画面だけを作り直しました。ボタン1つぶんの操作は `app/actions.py` にまとめ、窓と試験の両方がそこを呼びます。
+
+**変わる約束**: 起動の確認に使っていた `GET http://127.0.0.1:8733/api/health` は無くなりました。業務ツール統合ランチャーに
+載せる場合は、起動の確認のしかたを相談させてください（`stop.bat` と戻り値 0 / 1 / 2 は同じです）。
 
 ## VER1.2.2 で直したこと（「取込」が一度も通らない）
 
@@ -82,15 +105,15 @@ Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。2
 
 | ファイル | 使う場面 |
 | --- | --- |
-| `Start.vbs` | ふだんの起動。ダブルクリックするとブラウザーに画面が開きます |
+| `Start.vbs` | ふだんの起動。ダブルクリックするとアプリの窓が開きます |
 | `start.bat` | 起動しないときの診断。原因がコンソールに出ます（`--check` で確認だけ） |
 | `stop.bat` | このアプリだけを止めます（戻り値 0 / 1 / 2。業務ツール統合ランチャーが読む） |
 
-- 2回起動しても多重起動せず、開いている画面につながります
-- 画面（タブ）を閉じると、しばらくして Python も終わります
+- 2回起動しても多重起動せず、開いている窓が前に出ます
+- 窓を閉じると Python も終わります（取込中なら確かめます）
 - ログ・進捗の記録・この端末の設定は `%LOCALAPPDATA%\AinputCollect` に置きます（アプリのフォルダーには書きません）。
   ログ（出来事の記録）だけは「設定」で共有フォルダーにも向けられます
-- 待ち受けは `127.0.0.1` の 8733（使用中なら 8736 まで）。python-web-tools（8713・8723）と重なりません
+- ポートは使いません
 
 ## 設定
 
@@ -115,28 +138,22 @@ Q4（年月の範囲はファイル名の日付で選ぶ）は VBA のまま。2
 
 ```
 Start.vbs / start.bat / stop.bat   起動・診断・停止（CP932 + CRLF）
-start_app.py      起動の開始点（環境確認 → 多重起動の判定 → 待ち受け → ブラウザー）
-launch_guard.py   多重起動の防止・既存インスタンスの判定・版の入れ替え
-process_manager.py 安全な停止（正常終了の要求 → 照合してから PID）
-server.py         待ち受け（wsgiref ＋ スレッド）と待機画面からの引き継ぎ
-loading.html      起動待機画面
-app_core/         共通部品（python-web-tools から: app_config・logging_utils・jobs・idle_exit・text_input、新規: web・user_settings、
-                  vba-daily-report-python-migration から: event_rules（記録の決まり）・event_log（書く・読む））
+start_app.py      起動の開始点（環境確認 → 多重起動の判定 → 窓）
+launch_guard.py   多重起動の防止（ロックファイル・動いている窓を前に出す）
+process_manager.py 安全な停止（窓への合図 → 答えなければ照合してから PID → 居なくなったのを確かめる）
+desktop/          窓（tkinter）: main（開いてから閉じるまで）・window（骨組み）・tab_*（タブ）・sheet（なぜなぜシート）・widgets・theme
 app/
-  routes/         system（health・alive・shutdown）・api（取込・一覧・履歴・CSV）・settings（置き場所）・logs（ログ）・pages
-  services/       collect（集約）・cancels（格納・理由付き登録）・detail（30項目）・lot_history（摘出）・places（置き場所を確かめる・選ぶ）・formats・headers・state
+  actions.py      利用者の操作（ボタン1つぶん）。窓と試験はここを呼ぶ
+  services/       collect（集約）・cancels（格納・理由付き登録）・detail（30項目）・lot_history（摘出）・places（置き場所）・formats・headers・state
   repositories/   xlsx_reader（zipfile + xml.etree）・source_files（共有の読み方）・csv_store
   models/         columns（109列の定義）
-  templates/ static/
+app_core/         共通部品（python-web-tools から: app_config・logging_utils・jobs・text_input、新規: control・ops・user_settings、
+                  vba-daily-report-python-migration から: event_rules（記録の決まり）・event_log（書く・読む））
 config/           app.json・ainput.json
 docs/             解析と移植計画・運用手順
 tools/            VBA との突き合わせ（比較用CSV出力.bas・compare_with_vba.py）
 tests/            unittest（試験用の xlsx は tests/_xlsx_factory.py が作る）
 ```
-
-python-web-tools（梱包資材総合ツール）は Flask と waitress が前提でラインPCでは動かないため、
-その上には載せず、標準ライブラリだけで動く部品と決まりごと（起動・停止・進捗・ランチャー連携・
-CSV・エラーの形）を持ってきています。Web の待ち受け（`server.py`・`app_core/web.py`）だけは新しく書きました。
 
 ## 試験
 
@@ -149,7 +166,16 @@ AINPUT_SAMPLE_DIR=/path/to/samples python -m unittest tests.test_real_samples -v
 ```
 
 - 試験はローカル領域と CSV の保存先を一時フォルダーに替えて動くので、本番の `%LOCALAPPDATA%` を汚しません
-- Python 3.9 / 3.11 / 3.13 で通ることを確かめています
+- 窓の試験（`tests/test_desktop.py`・`tests/test_start_stop.py` の「本物の窓で」）は、tkinter と画面が無いと流しません。
+  Linux の試験機では Xvfb を立てて流します。日本語が出るよう、日本語のフォントを X のフォントの道に入れます:
+
+```bash
+mkdir -p /tmp/xfonts && cp /usr/share/fonts/opentype/ipafont-gothic/* /tmp/xfonts/ && (cd /tmp/xfonts && mkfontscale && mkfontdir)
+Xvfb :92 -screen 0 1400x900x24 -fp "built-ins,/tmp/xfonts/" &
+DISPLAY=:92 python3.9 -m unittest discover -s tests -t . -v
+```
+
+- Python 3.9（窓の試験も含めて全部）と 3.13（tkinter の無い環境。窓の試験は飛ばす）で通ることを確かめています
 
 ## VBA との突き合わせ（検証計画 T7）
 
@@ -177,6 +203,7 @@ VBA が直していなかった表示（00時台の時刻・続き行の日時�
 
 - 2024/07/02 の理由付き登録2件（N615A52・N615B51）の前のキャンセルがどこにあるか（受け取ったファイルの範囲には無い。前の月かもしれない）
 - VBA 本体で書き出した CSV との突き合わせ（`tools/比較用CSV出力.bas`。T7）
-- Windows の実機での起動・停止・「参照…」のフォルダー選択（この版は Linux で確かめた）
+- Windows の実機での窓の見た目・起動・停止・「参照…」のフォルダー選択（この版は Linux の Xvfb で確かめた）
+- 業務ツール統合ランチャーに載せるか（載せるなら、起動の確認のしかたを決める。`/api/health` は無くなった）
 - 「取り込む」で接続できなかった件の本当の原因。VER1.1.0 で、起きたらログに経過（直前の終了の理由など）が残るようにした
 - アイカス実績.xlsm のシート構成・起動シートのボタン（移植の結果には影響しない）

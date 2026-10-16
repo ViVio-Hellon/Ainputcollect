@@ -1,6 +1,6 @@
 """業務の設定（VBA 標準モジュールの定数 PATH_SOURCE_DIR などの置き場所）
 
-`config/ainput.json` から読む。アプリという入れ物の値（ID・ポート）は
+`config/ainput.json` から読む。アプリという入れ物の値（ID・版）は
 `app_core/app_config.py` が持ち、こちらは業務の値だけを持つ。
 
 | キー | VBA の定数・値 | 意味 |

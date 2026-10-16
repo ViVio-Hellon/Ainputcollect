@@ -1,0 +1,140 @@
+"""窓（tkinter）── タブを実際に動かして確かめる（画面のある試験機だけで流す）"""
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests._display import HAS_DISPLAY, WHY_NOT
+
+if HAS_DISPLAY:
+    import tkinter as tk
+    from tkinter import messagebox
+
+from app.services import state
+from app_core import jobs
+from tests._month import make_month
+
+
+@unittest.skipUnless(HAS_DISPLAY, WHY_NOT)
+class 窓(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = make_month(Path(tempfile.mkdtemp()))
+        os.environ["AINPUT_SOURCE_DIR"] = str(cls.folder)
+        jobs.reset_registry(jobs.JobRegistry(store_path=Path(tempfile.mkdtemp()) / "jobs.json"))
+        state.clear()
+        cls.said = []
+        cls.patches = [mock.patch.object(messagebox, name, lambda *a, **kw: cls.said.append(a))
+                       for name in ("showinfo", "showwarning", "showerror")]
+        cls.patches.append(mock.patch.object(messagebox, "askyesno", lambda *a, **kw: True))
+        for p in cls.patches:
+            p.start()
+        import app
+        app.connect_event_log()
+        from desktop import theme
+        from desktop.window import MainWindow
+        cls.root = tk.Tk()
+        cls.closed = []
+        cls.w = MainWindow(cls.root, theme.apply(cls.root), on_close=cls.closed.append)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.root.destroy()
+        for p in cls.patches:
+            p.stop()
+        os.environ.pop("AINPUT_SOURCE_DIR", None)
+        state.clear()
+
+    def pump(self, until=lambda: False, timeout=10.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.root.update()
+            if until():
+                return True
+            time.sleep(0.02)
+        return until()
+
+    def tab_text(self, tab):
+        return self.w.notebook.tab(tab.frame, "text")
+
+    def import_month(self, yyyymm="202407"):
+        self.w.tab_import.start(yyyymm)
+        self.assertTrue(self.pump(lambda: jobs.get_registry().running() is None and not self.w.tab_import._watching))
+
+    def test_1_取り込む前(self):
+        self.assertEqual(self.w.view.chips, ["まだ取り込んでいません"])
+        self.assertEqual(self.tab_text(self.w.tab_cancels), "キャンセル一覧")
+        self.assertIn("まだ取り込んでいません", self.w.tab_cancels.empty.cget("text"))
+
+    def test_2_年月の形が違えば断りを窓に出す(self):
+        self.w.tab_import.start("2024")
+        self.assertIn("6桁", self.w.tab_import.result.cget("text"))
+        self.assertEqual(str(self.w.tab_import.result.cget("style")), "Bad.TLabel")
+
+    def test_3_取り込むと全部のタブが描き直される(self):
+        self.import_month()
+        self.assertTrue(self.w.view.loaded)
+        self.assertIn("2024年07月分", self.w.view.chips)
+        self.assertEqual(self.tab_text(self.w.tab_cancels), "キャンセル一覧 (2)")
+        self.assertEqual(self.tab_text(self.w.tab_reasoned), "理由付き登録 (0)")
+        self.assertEqual(self.w.tab_import.days.row_count(), 3)
+        self.assertIn("完了", self.w.tab_import.result.cget("text"))
+
+    def test_4_キャンセル一覧_ロットで選ぶと詳細30項目(self):
+        self.import_month()
+        tab = self.w.tab_cancels
+        tab.find("ａ０００００１")                       # 全角でも半角大文字にして探す
+        self.assertEqual(tab.lot.get(), "A000001")
+        self.assertEqual(tab.table.selected(), 0)
+        self.assertIn("00:03:50", tab.detail.where.cget("text"))
+        tab.find("ZZZ")
+        self.assertIn("ありません", tab.detail.note.cget("text"))
+        tab.open_sheet()
+        tops = [c for c in self.root.winfo_children() if isinstance(c, tk.Toplevel)]
+        self.assertTrue(any("格納シートと同じ表" in t.title() for t in tops))
+        for t in tops:
+            t.destroy()
+
+    def test_5_ロット履歴(self):
+        self.import_month()
+        tab = self.w.tab_lot
+        tab.no.set("a000001")
+        tab.search()
+        from app import actions
+        expected = actions.lot("A000001").to_json()
+        self.assertEqual(tab.table.row_count(), expected["count"])
+        self.assertIn(f"登録 {expected['blocks']}回", tab.summary.cget("text"))
+        tab.search("NOTHING1")
+        self.assertIn("見つかりません", tab.empty.cget("text"))
+
+    def test_6_思わぬエラーは番号の窓を出し_ログで見られる(self):
+        ok, failure = self.w.do("試しの操作", lambda: 1 / 0)
+        self.assertFalse(ok)
+        dialogs = [c for c in self.root.winfo_children() if isinstance(c, tk.Toplevel) and c.title() == "思わぬエラー"]
+        self.assertTrue(dialogs)
+        for d in dialogs:
+            d.destroy()
+        self.w.goto_log(failure.event_id)
+        self.assertTrue(self.pump(lambda: any(isinstance(c, tk.Toplevel) and c.title().startswith("なぜなぜ")
+                                              for c in self.root.winfo_children())))
+        self.w.tab_logs.load()
+        self.assertTrue(self.pump(lambda: self.w.tab_logs.loaded and not self.w.tab_logs.loading))
+        self.assertIn(failure.event_id, [r["id"] for r in self.w.tab_logs.rows])
+
+    def test_7_設定を確かめる(self):
+        self.w.show_tab(self.w.tab_settings)
+        self.w.tab_settings.check()
+        self.assertTrue(self.pump(lambda: not self.w.tab_settings._busy))
+        self.assertTrue(self.w.tab_settings.checks["source_dir"].cget("text"))
+
+    def test_8_取込中に閉じようとしたら確かめる(self):
+        with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):
+            with mock.patch.object(messagebox, "askyesno", lambda *a, **kw: False):
+                self.w.ask_close()
+        self.assertEqual(self.closed, [], "いいえ なら閉じない")
+
+
+if __name__ == "__main__":
+    unittest.main()

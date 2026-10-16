@@ -140,7 +140,7 @@ class JobRegistry:
         return self.running() is not None
 
     def busy_labels(self) -> list[str]:
-        """停止してよいかの判断に使う(`POST /api/shutdown`)。"""
+        """停止してよいかの判断に使う（窓を閉じる・stop.bat の「止まって」）。"""
         job = self.running()
         return [job.label] if job is not None else []
 
