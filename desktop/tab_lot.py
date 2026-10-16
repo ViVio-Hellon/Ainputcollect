@@ -33,6 +33,9 @@ class LotTab:
         self.csv = ttk.Button(bar, text="CSVに保存", command=self.export)
         self.csv.pack(side="right", padx=8)
         self.csv.state(["disabled"])
+        self.print_button = ttk.Button(bar, text="印刷", command=self.print)
+        self.print_button.pack(side="right")
+        self.print_button.state(["disabled"])
 
         self.empty = ttk.Label(self.frame, style="Info.TLabel", anchor="center", wraplength=900,
                                text="ロットNOを入れて「探す」を押すと、取り込んだ月の全部の日から、登録・キャンセル・"
@@ -61,7 +64,8 @@ class LotTab:
         data = history.to_json()
         self.shown_no = data["keyword"]
         self.no.set(data["keyword"])
-        self.csv.state(["!disabled"] if data["count"] else ["disabled"])
+        for widget in (self.csv, self.print_button):
+            widget.state(["!disabled"] if data["count"] else ["disabled"])
         if not data["count"]:
             self.table.pack_forget()
             self.summary.configure(text="")
@@ -83,6 +87,12 @@ class LotTab:
             path, rows = result
             self.window.say(f"CSVに保存しました（{rows}行）: {path}")
             messagebox.showinfo(self.title, f"CSVに保存しました（{rows}行）\n{path}", parent=self.window.root)
+
+    def print(self) -> None:
+        no = self.shown_no
+        ok, path = self.window.do(f"ロット履歴を印刷（{no}）", lambda: actions.print_lot(no), input={"no": no})
+        if ok:
+            self.window.say(f"印刷の窓を開きました: {path}")
 
     def open_folder(self) -> None:
         ok, folder = self.window.do("CSVの保存先を開く", lambda: actions.open_folder("export"))

@@ -10,7 +10,7 @@ from tests._display import HAS_DISPLAY, WHY_NOT
 
 if HAS_DISPLAY:
     import tkinter as tk
-    from tkinter import messagebox
+    from tkinter import messagebox, ttk
 
 from app.services import state
 from app_core import jobs
@@ -128,6 +128,29 @@ class 窓(unittest.TestCase):
         self.w.tab_settings.check()
         self.assertTrue(self.pump(lambda: not self.w.tab_settings._busy))
         self.assertTrue(self.w.tab_settings.checks["source_dir"].cget("text"))
+
+    def test_9_印刷は選んでから印刷の窓を開く(self):
+        from app import actions
+        self.import_month()
+        opened = []
+        with mock.patch.object(actions, "print_opener", opened.append):
+            tab = self.w.tab_cancels
+            tab.table.select(0, notify=True)
+            tab.print_dialog()
+            dialogs = [c for c in self.root.winfo_children() if isinstance(c, tk.Toplevel) and "印刷" in c.title()]
+            self.assertTrue(dialogs)
+            def buttons(widget):
+                for child in widget.winfo_children():
+                    yield child
+                    yield from buttons(child)
+            [go] = [b for b in buttons(dialogs[0]) if isinstance(b, ttk.Button) and b.cget("text") == "印刷する"]
+            go.invoke()
+            self.root.update()
+            self.assertEqual(len(opened), 1)
+            self.assertIn("詳細", opened[0].name)
+            self.w.tab_lot.search("A000001")
+            self.w.tab_lot.print()
+            self.assertIn("ロット履歴_A000001", opened[-1].name)
 
     def test_8_取込中に閉じようとしたら確かめる(self):
         with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):

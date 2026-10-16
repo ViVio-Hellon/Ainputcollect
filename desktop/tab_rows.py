@@ -67,8 +67,10 @@ class RowsTab:
         ttk.Button(bar, text="保存先を開く", command=self.open_folder).pack(side="right")
         self.csv = ttk.Button(bar, text="CSVに保存", command=self.export)
         self.csv.pack(side="right", padx=8)
+        self.print_button = ttk.Button(bar, text="印刷…", command=self.print_dialog)
+        self.print_button.pack(side="right")
         self.sheet_button = ttk.Button(bar, text="格納シートと同じ表（107列）", command=self.open_sheet)
-        self.sheet_button.pack(side="right")
+        self.sheet_button.pack(side="right", padx=8)
 
         self.empty = ttk.Label(self.frame, text="", style="Info.TLabel", anchor="center")
         self.split = ttk.PanedWindow(self.frame, orient="horizontal")
@@ -91,7 +93,7 @@ class RowsTab:
         count = len(self.data["rows"]) if self.data else 0
         self.window.set_tab_title(self, f"{self.title} ({count})" if self.data else self.title)
         has = bool(self.data and count)
-        for widget in (self.csv, self.sheet_button):
+        for widget in (self.csv, self.sheet_button, self.print_button):
             widget.state(["!disabled"] if has else ["disabled"])
         self.count.configure(text=f"{count}件" if self.data else "")
         if not has:
@@ -152,6 +154,19 @@ class RowsTab:
             path, rows = result
             self.window.say(f"CSVに保存しました（{rows}行）: {path}")
             messagebox.showinfo(self.title, f"CSVに保存しました（{rows}行）\n{path}", parent=self.window.root)
+
+    def print_dialog(self) -> None:
+        from .print_dialog import PrintDialog
+        index = self.table.selected()
+        PrintDialog(self.window, self.title, has_selection=index >= 0,
+                    on_print=lambda mode: self.print(mode, index))
+
+    def print(self, mode: str, index: int = -1) -> None:
+        label = f"{self.title}を印刷（{actions.PRINT_MODES.get(mode, mode)}）"
+        ok, path = self.window.do(label, lambda: actions.print_rows(self.kind, mode, index),
+                                  input={"mode": mode, "index": index})
+        if ok:
+            self.window.say(f"印刷の窓を開きました: {path}")
 
     def open_folder(self) -> None:
         ok, folder = self.window.do("CSVの保存先を開く", lambda: actions.open_folder("export"))

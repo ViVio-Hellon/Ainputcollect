@@ -98,6 +98,7 @@ def apply(root: tk.Tk) -> Fonts:
                             ("Info", ACCENT, ACCENT_SOFT)):
         style.configure(f"{name}.TLabel", background=soft, foreground=ink, padding=(10, 6))
     style.configure("TButton", padding=(12, 5))
+    style.configure("Card.TRadiobutton", background=SURFACE)
     style.configure("Primary.TButton", font=fonts.bold)
     style.configure("TNotebook", background=GROUND)
     style.configure("TNotebook.Tab", padding=(14, 6))

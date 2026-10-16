@@ -16,10 +16,13 @@
 | フォルダーを開く | `open_folder` | POST /api/open-folder |
 | 置き場所 | `settings_view`・`check_places`・`save_places` | /api/settings |
 | ログ | `log_list`・`log_sheet`・`save_analysis`・`export_log_csv` | /api/log/* |
+| 印刷 | `print_rows`・`print_lot`・`print_sheet` | （VER2.1.0 で追加） |
 """
 from __future__ import annotations
 
 import os
+import time
+import webbrowser
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -27,8 +30,9 @@ from typing import Optional
 
 from app import config
 from app.repositories import csv_store
-from app.services import cancels, collect, lot_history, places, state
-from app_core import event_log, jobs, user_settings
+from app.models import columns as C
+from app.services import cancels, collect, lot_history, places, printing, state
+from app_core import app_config, event_log, jobs, user_settings
 from app_core import event_rules as rule
 from app_core.logging_utils import get_logger
 from app_core.ops import Refused
@@ -344,3 +348,137 @@ def export_log_csv(*, start: str = "", end: str = "", scope: str = rule.DEFAULT_
     except OSError as exc:
         raise Refused(f"CSVを書けませんでした: {exc}", code="write_failed") from exc
     return path, len(records)
+
+
+# ------------------------------------------------------------------
+# 印刷（VER2.1.0）
+# ------------------------------------------------------------------
+#: 印刷の紙を置いておく日数。ダウンロードではなく、この端末の作業フォルダーに書いて開く
+PRINT_KEEP_DAYS = 7
+
+PRINT_MODES = {
+    "list": "一覧（主な列）",
+    "detail_one": "選んでいる1件の詳細30項目",
+    "detail_all": "全部の詳細30項目（1件ずつ）",
+    "sheet": "シートと同じ表（全部の列を区切って）",
+}
+
+
+def print_folder() -> Path:
+    return app_config.local_dir("work") / "印刷"
+
+
+def _open_for_print(path: Path) -> None:
+    """印刷の窓を開く。Windows は既定のブラウザー（Edge）で開き、紙が開くと印刷の窓が出る。"""
+    if hasattr(os, "startfile"):
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        webbrowser.open(path.as_uri())
+
+
+#: 試験で差し替える
+print_opener = _open_for_print
+
+
+def _write_print(base: str, text: str) -> Path:
+    folder = print_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    limit = time.time() - PRINT_KEEP_DAYS * 86400
+    for old in folder.glob("*.html"):
+        try:
+            if old.stat().st_mtime < limit:
+                old.unlink()
+        except OSError:
+            pass
+    safe = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in base)
+    path = folder / f"{safe}_{datetime.now():%Y%m%d-%H%M%S}.html"
+    path.write_text(text, encoding="utf-8")
+    try:
+        print_opener(path)
+    except OSError as exc:
+        raise Refused(f"印刷の窓を開けませんでした（{exc}）。紙はここにあります: {path}", code="print_open") from exc
+    log.info("印刷の紙を開きました: %s", path)
+    return path
+
+
+def print_rows(kind: str, mode: str, index: int = -1) -> Path:
+    """キャンセル一覧・理由付き登録を印刷する。`mode` は PRINT_MODES のどれか。"""
+    result = state.current()
+    found = rows_view(kind) if result is not None else None
+    if found is None:
+        raise Refused("先に「取込」で年月を指定して取り込んでください。", code="not_loaded")
+    if mode not in PRINT_MODES:
+        raise Refused("印刷するものを選んでください。", code="mode")
+    name = "キャンセル一覧" if kind == "cancels" else "理由付き登録"
+    month = f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分"
+    data = found.to_json()
+    rows = data["rows"]
+    if not rows:
+        raise Refused(f"{month}の{name}は0件です。", code="empty")
+
+    def field(row: dict, label: str) -> str:
+        for group in row["detail"]:
+            for f in group["fields"]:
+                if f["label"] == label:
+                    return f["value"]
+        return ""
+
+    title = f"{name}　{month}"
+    if mode == "list":
+        headers = ["年月日", "時分秒", "ロットNO", "検査NO", "端末ID", "担当者", "理由"]
+        if kind == "reasoned":
+            headers.append("直前のキャンセル")
+        lines = []
+        for r in rows:
+            line = [r["date"], r["time"], r["lot"], field(r, "検番"), field(r, "端末ID"), field(r, "担当者"),
+                    r["reason"] if kind == "reasoned" else field(r, "キャンセル理由")]
+            if kind == "reasoned":
+                line.append(r["after_cancel"] or "—")
+            lines.append(line)
+        body = printing.table(headers, lines, nowrap={0, 1, 2})
+        return _write_print(f"{name}_{result.yyyymm}_一覧",
+                            printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body, landscape=False))
+    if mode in ("detail_one", "detail_all"):
+        if mode == "detail_one":
+            if not (0 <= index < len(rows)):
+                raise Refused("一覧から1件選んでから印刷してください。", code="no_selection")
+            picked = [rows[index]]
+        else:
+            picked = rows
+        body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}") for i, r in enumerate(picked))
+        base = f"{name}_{result.yyyymm}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
+        return _write_print(base, printing.page(title, f"{len(picked)}件（{PRINT_MODES[mode]}）", body,
+                                                landscape=False))
+    keep = [cancels.STORE_COLUMNS.index(c) for c in (C.COL_LOT, C.COL_DATE, C.COL_TIME)]
+    body = printing.split_table(data["header"], [r["values"] for r in rows], keep=keep)
+    return _write_print(f"{name}_{result.yyyymm}_表",
+                        printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body))
+
+
+def print_lot(keyword: object) -> Path:
+    """ロット履歴（摘出シート）を、全部の列を区切って印刷する。"""
+    history = lot(keyword)
+    data = history.to_json()
+    if not data["count"]:
+        raise Refused(f"{data['keyword']} は見つかりません。先に「探す」で確かめてください。", code="empty")
+    result = state.current()
+    month = f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分" if result else ""
+    cols = lot_history.HISTORY_COLUMNS
+    keep = [cols.index(c) for c in (1, C.COL_KUBUN, C.COL_LOT, C.COL_DATE, C.COL_TIME)]
+    classes, last = [], 0
+    for r in data["rows"]:
+        classes.append(" ".join(x for x in ("parent" if r["parent"] else "",
+                                             "block-start" if r["block"] != last else "") if x))
+        last = r["block"]
+    body = printing.split_table(data["header"], [r["values"] for r in data["rows"]], keep=keep,
+                                row_classes=classes)
+    return _write_print(f"ロット履歴_{data['keyword']}",
+                        printing.page(f"ロット履歴　{data['keyword']}",
+                                      f"{month}　登録 {data['blocks']}回・{data['count']}行（新しい順。太字は登録の行）", body))
+
+
+def print_sheet(event_id: str) -> Path:
+    """なぜなぜシートを印刷する（対策の打合せに持っていく）。"""
+    sheet = log_sheet(event_id)
+    return _write_print(f"なぜなぜシート_{sheet['id']}",
+                        printing.page(f"なぜなぜシート　{sheet['id']}", "", printing.why_sheet(sheet), landscape=False))

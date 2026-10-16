@@ -82,10 +82,18 @@ class SheetWindow:
         ttk.Entry(row, textvariable=self.by, width=16).pack(side="left", padx=(6, 14))
         ttk.Button(row, text="残す", style="Primary.TButton", command=self.save).pack(side="left")
         ttk.Button(row, text="閉じる", command=top.destroy).pack(side="right")
+        ttk.Button(row, text="印刷", command=self.print).pack(side="right", padx=8)
         saved_text = (f"前に残したもの: {analysis['at'].replace('T', ' ')}（{analysis['terminal']}）"
                       if analysis["at"] else "まだ書いていません")
         self.saved_label = tk.Label(row, text=saved_text, foreground=theme.MUTED, background=theme.SURFACE)
         self.saved_label.pack(side="left", padx=12)
+
+    def print(self) -> None:
+        event_id = self.sheet["id"]
+        ok, path = self.window.do(f"なぜなぜシートを印刷（{event_id}）", lambda: actions.print_sheet(event_id),
+                                  input={"id": event_id})
+        if ok:
+            self.window.say(f"印刷の窓を開きました: {path}")
 
     def _head(self, body: tk.Misc, text: str) -> None:
         tk.Label(body, text=text, font=self.window.fonts.bold, foreground=theme.MUTED, background=theme.SURFACE) \
