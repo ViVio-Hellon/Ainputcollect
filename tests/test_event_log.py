@@ -161,8 +161,9 @@ class 要求から拾う(unittest.TestCase):
         return call(self.web, method, path, port=PORT, token=TOKEN, body=body, headers=headers, **kw)
 
     def records(self):
+        """この試験のログの置き場所に書いたものだけ（ほかの試験が手元の logs に書いたものを混ぜない）。"""
         event_log.flush()
-        return event_log.load(date.today() - timedelta(days=1), date.today())
+        return event_log._read_lines(sorted(self.logdir.glob("出来事_*.jsonl")))
 
     def test_断りは画面に出した文言ごと_画面とタブ付きで残る(self):
         res = self.req("POST", "/api/collect", {"yyyymm": "2024"})

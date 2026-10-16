@@ -158,7 +158,7 @@ $("yyyymm").addEventListener("compositionend", (e) => { e.target.value = toDigit
 async function startCollect(yyyymm) {
   $("collect-result").hidden = true;
   try {
-    const data = await api("POST", "/api/collect", { yyyymm });
+    const data = await api("POST", "/api/month/load", { yyyymm });
     showProgress(data.job);
     await watchJob();
   } catch (err) {

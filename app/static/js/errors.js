@@ -56,10 +56,13 @@ async function post(body) {
 }
 
 // 通信が途中で切れた（アプリは動いている）。番号を返す
-export async function reportCut(what, detail) {
+export async function reportCut(what, detail, info = {}) {
+  const reached = info.seen === "not_reached" ? "要求がアプリに届いていない" : "通信が途中で切れた";
   try {
-    return await post({ kind: "通信が途中で切れた", label: `${what}（通信が切れた）`,
-      message: `${what}の途中で通信が切れました（アプリは動いていました）: ${detail}`, at: localStamp() });
+    return await post({ kind: reached, label: `${what}（${reached}）`,
+      message: `${what}の途中で通信が切れました（アプリは動いていました）: ${detail}`,
+      where: info.method && info.path ? `${info.method} ${info.path}（要求の番号 ${info.req}）` : "",
+      at: localStamp() });
   } catch (e) { return ""; }
 }
 

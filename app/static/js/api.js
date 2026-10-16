@@ -4,7 +4,10 @@
 // - 断られたら、サーバーの文言（error.message）をそのまま持った ApiError を投げる
 // - 画面が古くなった（サーバーが再起動した）ときは onStale を呼ぶ
 // - **繋がらなかったときは、すぐ /api/health で確かめて理由を言い分ける**
-//     アプリは動いている → 通信が途中で切れた（その場で記録へ送る）
+//     アプリは動いている → 通信が途中で切れた（その場で記録へ送る）。さらに、その要求が
+//                          アプリに届いていたか（X-Req の番号で /api/seen に聞く）を言い分ける
+//                            届いていない … ブラウザーの外へ出る前に止められた（拡張機能・セキュリティソフト）
+//                            届いていた   … アプリは答えたが、画面に戻らなかった
 //     アプリが居ない     → 止まっている（帯を出す。記録は次に繋がったときに送る）
 
 export class ApiError extends Error {
@@ -35,6 +38,10 @@ export function onConnectionTrouble({ cut, down }) {
   if (down) downRecorder = down;
 }
 
+export function newReq() {
+  return `${screenId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function headers(extra = {}) {
   return {
     "X-Tool-Token": window.APP.token,
@@ -59,15 +66,36 @@ export async function appAlive() {
   }
 }
 
+// その番号の要求がアプリに届いていたか。聞けなければ null
+export async function wasSeen(req) {
+  try {
+    const res = await fetch(`/api/seen?id=${encodeURIComponent(req)}`, { cache: "no-store", headers: headers() });
+    return res.ok ? await res.json() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function explainSeen(seen) {
+  if (!seen) return { code: "unknown", text: "アプリに届いたかは確かめられませんでした" };
+  if (!seen.seen) {
+    return { code: "not_reached",
+      text: "要求がアプリに届いていません（ブラウザーの外へ出る前に止められました。拡張機能（広告ブロックなど）やセキュリティソフトが止めた可能性があります）" };
+  }
+  if (seen.status) return { code: "reply_lost", text: `アプリは受け付けて答えました（${seen.status}）が、答えが画面に戻りませんでした` };
+  return { code: "in_progress", text: "アプリは受け付けて、まだ処理しています" };
+}
+
 const OP_NAMES = {
-  "POST /api/collect": "取込",
+  "POST /api/month/load": "取込",
   "POST /api/export": "CSVに保存",
   "GET /api/lot": "ロット履歴を探す",
   "POST /api/settings": "置き場所を保存",
 };
 
 export async function api(method, path, body, { quiet = false } = {}) {
-  const h = headers();
+  const req = newReq();
+  const h = headers({ "X-Req": req });
   if (body !== undefined) h["Content-Type"] = "application/json";
   let res;
   try {
@@ -79,9 +107,12 @@ export async function api(method, path, body, { quiet = false } = {}) {
     if (quiet) throw new ApiError("アプリ（Python）に繋がりません。", 0, "offline", null);
     const what = OP_NAMES[`${method} ${path.split("?")[0]}`] || `${method} ${path.split("?")[0]}`;
     if (await appAlive()) {
-      const id = await cutReporter(what, String(e && e.message || e));
-      const err = new ApiError(`通信が途中で切れました（アプリは動いています）。もう一度押してください。${id ? `（番号 ${id}）` : ""}`,
-        0, "cut", { event_id: id });
+      const why = explainSeen(await wasSeen(req));
+      const id = await cutReporter(what, `${String(e && e.message || e)} / ${why.text}`, { req, path, method, seen: why.code });
+      const hint = why.code === "not_reached"
+        ? "要求がアプリに届いていません。ブラウザーの拡張機能（広告ブロックなど）やセキュリティソフトが止めているかもしれません。「設定」の［通信の確認］で確かめられます。"
+        : "通信が途中で切れました（アプリは動いています）。もう一度押してください。";
+      const err = new ApiError(`${hint}${id ? `（番号 ${id}）` : ""}`, 0, "cut", { event_id: id, seen: why.code });
       throw err;
     }
     downRecorder(what);

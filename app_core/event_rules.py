@@ -204,6 +204,8 @@ ACTION_LABELS: dict[tuple[str, str], str] = {
     ("GET", "/"): "画面を開いた",
     ("GET", "/api/lot"): "ロット履歴を探す",
     ("POST", "/api/collect"): "取込を始める",
+    ("POST", "/api/month/load"): "取込を始める",
+    ("POST", "/api/diag"): "通信の確認",
     ("POST", "/api/export"): "CSVに保存",
     ("POST", "/api/open-folder"): "フォルダーを開く",
     ("POST", "/api/settings"): "置き場所を保存",
@@ -236,7 +238,7 @@ def label_of(method: str, path: str) -> str:
 
 def request_label(method: str, path: str, data: Any = None) -> str:
     """要求の呼び名。**同じ道でも中身で意味が変わる**ものはここで言い分ける。"""
-    if path == "/api/collect" and isinstance(data, dict) and data.get("yyyymm"):
+    if path in ("/api/collect", "/api/month/load") and isinstance(data, dict) and data.get("yyyymm"):
         return f"取込を始める（{data.get('yyyymm')}）"
     if path == "/api/export" and isinstance(data, dict):
         return {"cancels": "キャンセル一覧をCSVに保存",
@@ -255,7 +257,7 @@ def request_label(method: str, path: str, data: Any = None) -> str:
 # ------------------------------------------------------------------
 #: 残さない道（心拍・見張り・進み具合）。**断りやエラーなら残す**
 QUIET_PATHS = frozenset({"/api/health", "/api/alive", "/api/jobs", "/api/log/client",
-                         "/favicon.ico"})
+                         "/api/seen", "/api/diag", "/favicon.ico"})
 _FILE_PREFIXES = ("/static/",)
 #: 操作としては残さない頭。**ログを見る操作そのもの**は経過に要らない
 _QUIET_PREFIXES = ("/api/log/events", "/api/log/event/")

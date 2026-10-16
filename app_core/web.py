@@ -17,8 +17,10 @@ python-web-tools は Flask で画面と API を作っているが、ラインPC�
 """
 from __future__ import annotations
 
+import collections
 import hmac
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,6 +155,10 @@ class WebApp:
         self.port = port
         self._routes: dict[tuple[str, str], Handler] = {}
         self._static: list[tuple[str, Path]] = []
+        # 届いた要求（画面が付けた番号 X-Req ごと）。「通信が切れた」ときに、要求がアプリに
+        # 届いていたのか・届いていなかったのかを画面が確かめるのに使う
+        self._seen: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+        self._seen_lock = threading.Lock()
 
     # -- 登録 ------------------------------------------------------------
     def route(self, method: str, path: str) -> Callable[[Handler], Handler]:
@@ -175,9 +181,33 @@ class WebApp:
         return bool(given) and hmac.compare_digest(given.encode("utf-8"),
                                                    self.token.encode("utf-8"))
 
+    # -- 届いた要求 --------------------------------------------------------
+    SEEN_MAX = 300
+
+    def _mark_seen(self, request: Request, status: Optional[int] = None) -> None:
+        req = request.header("x-req")[:40]
+        if not req:
+            return
+        with self._seen_lock:
+            item = self._seen.setdefault(req, {"action": f"{request.method} {request.path}",
+                                               "at": _now().isoformat(timespec="seconds"),
+                                               "status": None})
+            if status is not None:
+                item["status"] = status
+            self._seen.move_to_end(req)
+            while len(self._seen) > self.SEEN_MAX:
+                self._seen.popitem(last=False)
+
+    def seen(self, req: str) -> Optional[dict]:
+        """画面が付けた番号の要求が届いていたか。届いていなければ None。"""
+        with self._seen_lock:
+            item = self._seen.get(req)
+            return dict(item) if item else None
+
     # -- 応答 ------------------------------------------------------------
     def handle(self, request: Request) -> Response:
         started = time.monotonic()
+        self._mark_seen(request)
         ctx = {
             "id": logging_utils.new_operation_id(),
             "screen": unquote(request.header("x-screen"))[:40]
@@ -191,7 +221,10 @@ class WebApp:
             try:
                 response = self._dispatch(request)
             except Exception as exc:  # noqa: BLE001 - 1件の失敗でサーバーを止めない
-                return self._unexpected(request, exc, started)
+                response = self._unexpected(request, exc, started)
+                self._mark_seen(request, response.status)
+                return response
+            self._mark_seen(request, response.status)
             self._record(request, response, started)
             return response
         finally:
@@ -264,6 +297,8 @@ class WebApp:
 
     def _record(self, request: Request, response: Response, started: float) -> None:
         try:
+            if request.header("x-diag") == "1":
+                return  # 「通信の確認」の試し打ち。結果はまとめて1件で残す
             if not rule.should_record(request.method, request.path, response.status):
                 return
             kind = rule.kind_of_status(response.status)

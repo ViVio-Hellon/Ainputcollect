@@ -1,6 +1,7 @@
 // 「設定」タブ ── 置き場所（元フォルダ・CSV の保存先・ログの置き場所）を決める
 // 使えるかどうかの判断はサーバー（app/services/places.py）がする。ここは並べて送るだけ。
 import { api } from "./api.js";
+import { runDiag } from "./diag.js";
 import { $, busy, el, showError, toast } from "./ui.js";
 
 let loaded = false;
@@ -116,11 +117,28 @@ async function save(body) {
 export function startSettings({ saved }) {
   onSaved = saved || onSaved;
   $("settings-check").addEventListener("click", (e) => busy(e.currentTarget, check));
+  $("diag-run").addEventListener("click", (e) => busy(e.currentTarget, diag));
   $("settings-save").addEventListener("click", (e) => busy(e.currentTarget, () => save({ values: values() })));
   $("settings-reset").addEventListener("click", (e) => {
     if (!confirm("3つの置き場所を既定（config/ainput.json の値・この端末の既定）に戻しますか？")) return;
     busy(e.currentTarget, () => save({ reset: true }));
   });
+}
+
+async function diag() {
+  $("diag-summary").textContent = "確かめています…";
+  const result = await runDiag();
+  const list = $("diag-list");
+  list.hidden = !result.checks.length;
+  list.replaceChildren(...result.checks.map((c) => el("li", { class: c.ok ? "diag-ok" : "diag-bad" },
+    el("b", { text: c.ok ? "届く" : "届かない" }), el("span", { text: ` ${c.name}` }),
+    el("span", { class: "mono muted", text: ` ${c.path} — ${c.detail}` }))));
+  const bad = result.checks.filter((c) => !c.ok);
+  $("diag-summary").textContent = !result.alive ? result.message
+    : `${result.message || (bad.length ? `${bad.length}件が届きませんでした` : "すべて届きました")}${result.id ? `（ログの番号 ${result.id}）` : ""}`;
+  if (bad.some((c) => c.seen === "not_reached")) {
+    toast("一部の要求がアプリに届いていません。ブラウザーの拡張機能（広告ブロックなど）やセキュリティソフトが止めている可能性があります。結果の画面を管理者に見せてください。", "bad");
+  }
 }
 
 export function settingsShown() { if (!loaded) loadSettings(); }

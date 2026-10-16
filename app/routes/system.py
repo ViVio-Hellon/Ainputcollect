@@ -3,6 +3,8 @@
     GET  /api/health    起動確認。鍵は要らない（業務データを返さない）
     POST /api/alive     画面の心拍・裏に回った・閉じた
     POST /api/shutdown  安全な停止。取込中は 409 で断る（force で中断して止める）
+    GET  /api/seen      画面が付けた番号（X-Req）の要求がアプリに届いていたか（?id=…）
+    POST /api/diag      「通信の確認」の結果を出来事の記録へ残す
 """
 from __future__ import annotations
 
@@ -11,7 +13,8 @@ import threading
 import time
 from typing import Callable, Optional
 
-from app_core import app_config, idle_exit, jobs
+from app_core import app_config, event_log, idle_exit, jobs
+from app_core import event_rules as rule
 from app_core.web import Request, Response, WebApp, json_response
 
 SHUTDOWN_DELAY_SEC = 0.4
@@ -56,6 +59,32 @@ def register(web: WebApp, *, on_shutdown: Optional[Callable[[str], None]],
             else:
                 watch.beat(screen, visible=True if body.get("visible") else None)
         return json_response({"ok": True})
+
+    @web.route("GET", "/api/seen")
+    def seen(request: Request) -> Response:
+        """「通信が途中で切れました」のとき、画面がすぐに聞く。届いていなければ seen=false。
+
+        届いていない ＝ ブラウザーの外へ出る前に止められた（拡張機能・セキュリティソフト）か、
+        途中で落ちた。届いていて status がある ＝ アプリは答えたが画面に戻らなかった。
+        """
+        item = web.seen(str(request.query.get("id", ""))[:40])
+        return json_response({"seen": item is not None, **(item or {})})
+
+    @web.route("POST", "/api/diag")
+    def diag(request: Request) -> Response:
+        """「通信の確認」（設定）の結果。届かなかった道があれば警告として残す。"""
+        body = request.json()
+        checks = [c for c in (body.get("checks") or []) if isinstance(c, dict)][:30]
+        bad = [c for c in checks if not c.get("ok")]
+        lines = [f"{'OK' if c.get('ok') else 'NG'} {str(c.get('name', ''))[:40]}"
+                 f"（{str(c.get('detail', ''))[:120]}）" for c in checks]
+        message = (f"{len(checks)}件中 {len(bad)}件が届きませんでした: "
+                   + "、".join(str(c.get("name", "")) for c in bad)) if bad \
+            else f"{len(checks)}件すべて届きました"
+        item = event_log.note(message, kind=rule.KIND_WARN if bad else rule.KIND_INFO,
+                              label="通信の確認", trace="\n".join(lines),
+                              input={"ブラウザー": str(body.get("agent", ""))[:160]})
+        return json_response({"id": item["id"], "message": message})
 
     @web.route("POST", "/api/shutdown")
     def shutdown(request: Request) -> Response:

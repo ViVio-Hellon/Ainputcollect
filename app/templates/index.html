@@ -177,6 +177,12 @@
         <span class="spacer"></span>
         <button type="button" class="btn btn-quiet" id="settings-reset">既定に戻す</button>
       </div>
+      <div class="diag">
+        <h3 class="sheet-h">通信の確認</h3>
+        <p class="hint">「取込」などで「通信が途中で切れました」「要求がアプリに届いていません」と出るときに押します。この画面からアプリの各機能へ、何も変えない要求を送って、届くかを確かめます（結果は「ログ」にも残ります）。</p>
+        <div class="row"><button type="button" class="btn" id="diag-run">通信の確認</button><span class="muted" id="diag-summary"></span></div>
+        <ul class="diag-list" id="diag-list" hidden></ul>
+      </div>
       <p class="hint">この設定は、この端末のこの利用者だけに効きます: <span class="mono" id="settings-file"></span><br>
         ログの置き場所に共有フォルダーを指すと、どの端末で起きたことも「ログ」の1つの一覧で見られます（ファイルは端末ごとに分けて書きます）。
         届かないときは、この端末へ書いて5分ごとに試し直します。細かい動きの記録（ainput_日付.log）はこの端末に残します。</p>

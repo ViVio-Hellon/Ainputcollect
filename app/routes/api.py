@@ -1,7 +1,14 @@
 """業務の API（画面から呼ぶ）
 
     GET  /api/state         いま取り込んである月・日ごとの件数・元ファイルが変わったか・設定
-    POST /api/collect       取込を始める {"yyyymm": "202407"}（202 / 400 / 409）
+    POST /api/month/load    取込を始める {"yyyymm": "202407"}（202 / 400 / 409）
+    POST /api/collect       同じもの（VER1.2.1 までの道。画面はもう使わない）
+
+【取込の道を /api/collect から変えた理由】（VER1.2.2）
+広告・追跡を止めるブラウザーの拡張機能やセキュリティソフトは、アクセス解析の送り先に
+よく使われる「/api/collect」「/collect」を含む URL を止めることがある。止められると
+要求はアプリに届かず、画面には「通信が途中で切れました」（Failed to fetch）とだけ出る。
+ラインPCで「取込」だけが一度も通らなかった記録がこの形だったので、その種の言葉を含まない道にした。
     GET  /api/jobs          取込の進捗
     GET  /api/cancels       キャンセル一覧（格納シート相当）と詳細30項目
     GET  /api/reasoned      理由付き登録の一覧（Q16。キャンセルではない登録で、理由が入っている行）
@@ -90,6 +97,7 @@ def register(web: WebApp) -> None:
             })
         return json_response(payload)
 
+    @web.route("POST", "/api/month/load")
     @web.route("POST", "/api/collect")
     def start_collect(request: Request) -> Response:
         body = request.json()

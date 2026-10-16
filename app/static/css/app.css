@@ -211,3 +211,10 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: var(--fs-s
 .whys { padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }
 .whys li { display: flex; flex-direction: column; gap: 4px; }
 .input-note { width: 100%; font-family: var(--sans); resize: vertical; }
+
+/* 通信の確認 */
+.diag { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 4px; }
+.diag-list { list-style: none; padding: 0; margin: 10px 0 0; font-size: var(--fs-s); display: flex; flex-direction: column; gap: 4px; }
+.diag-list li { padding: 4px 10px; border-radius: 6px; overflow-wrap: anywhere; }
+.diag-ok { background: var(--ok-soft); color: var(--ok); }
+.diag-bad { background: var(--bad-soft); color: var(--bad); }
