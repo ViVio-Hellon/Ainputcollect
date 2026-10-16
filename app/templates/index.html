@@ -31,6 +31,7 @@
 <nav class="tabs" role="tablist" aria-label="画面">
   <button type="button" role="tab" id="tab-collect" aria-controls="panel-collect" aria-selected="true">取込</button>
   <button type="button" role="tab" id="tab-cancels" aria-controls="panel-cancels" aria-selected="false">キャンセル一覧 <span class="badge" id="cancel-badge" hidden></span></button>
+  <button type="button" role="tab" id="tab-reasoned" aria-controls="panel-reasoned" aria-selected="false">理由付き登録 <span class="badge" id="reason-badge" hidden></span></button>
   <button type="button" role="tab" id="tab-lot" aria-controls="panel-lot" aria-selected="false">ロット履歴</button>
   <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false">設定</button>
   <button type="button" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false">ログ <span class="badge badge-bad" id="log-badge" hidden></span></button>
@@ -58,7 +59,7 @@
       <h2 class="card-title">日ごとの内訳 <span class="muted" id="days-summary"></span></h2>
       <div class="table-wrap">
         <table class="grid" id="days-table">
-          <thead><tr><th>ファイル</th><th>シート名</th><th class="num">行</th><th class="num">ﾄｳﾛｸ</th><th class="num">続き行</th><th class="num">ｷｬﾝｾﾙ</th><th>記録の期間</th></tr></thead>
+          <thead><tr><th>ファイル</th><th>シート名</th><th class="num">行</th><th class="num">ﾄｳﾛｸ</th><th class="num">続き行</th><th class="num">ｷｬﾝｾﾙ</th><th class="num" title="区分が ﾄｳﾛｸ で理由が入った行">理由付き</th><th>記録の期間</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -98,15 +99,50 @@
           </table>
         </div>
       </div>
-      <div class="card" id="detail">
-        <h2 class="card-title">詳細 <span class="muted" id="detail-where"></span></h2>
-        <div class="notice notice-warn" id="detail-missing" hidden></div>
-        <div id="detail-body"></div>
+      <div class="card" id="cancel-detail">
+        <h2 class="card-title">詳細 <span class="muted" id="cancel-detail-where"></span></h2>
+        <div class="notice notice-warn" id="cancel-detail-missing" hidden></div>
+        <div id="cancel-detail-body"></div>
       </div>
     </div>
     <details class="card" id="cancel-full" hidden>
       <summary>格納シートと同じ表（107列）</summary>
       <div class="table-wrap table-tall"><table class="grid grid-sheet" id="cancel-table"></table></div>
+    </details>
+  </section>
+
+  <!-- 理由付き登録（Q16。区分が ﾄｳﾛｸ で理由が入った行。キャンセルではない） -->
+  <section class="panel" id="panel-reasoned" role="tabpanel" aria-labelledby="tab-reasoned" hidden>
+    <p class="hint">区分（B列）が ﾄｳﾛｸ で、理由（DB列）が入っている登録の行です。<b>キャンセルではありません</b>（キャンセル一覧には入りません）。同じロットのキャンセルが取り込んだ月にあれば「直前のキャンセル」に出します。</p>
+    <div class="toolbar">
+      <label for="reason-lot" class="label">ロットNO</label>
+      <input id="reason-lot" class="input input-lot" list="reason-lots" autocomplete="off" spellcheck="false"
+             inputmode="url" autocapitalize="characters" maxlength="20" placeholder="一覧から選ぶか入力">
+      <datalist id="reason-lots"></datalist>
+      <span class="muted" id="reason-count"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="reason-csv">CSVに保存</button>
+      <button type="button" class="btn btn-quiet" id="reason-folder">保存先を開く</button>
+    </div>
+    <div class="empty" id="reason-empty" hidden></div>
+    <div class="split" id="reason-main" hidden>
+      <div class="card card-tight">
+        <div class="table-wrap table-tall">
+          <table class="grid grid-pick" id="reason-list">
+            <thead><tr><th>年月日</th><th>時分秒</th><th>ロットNO</th><th>検査NO</th><th>端末ID</th><th>担当者</th><th>理由</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card" id="reason-detail">
+        <h2 class="card-title">詳細 <span class="muted" id="reason-detail-where"></span></h2>
+        <div class="notice notice-warn" id="reason-detail-missing" hidden></div>
+        <div id="reason-detail-body"></div>
+      </div>
+    </div>
+    <details class="card" id="reason-full" hidden>
+      <summary>格納シートと同じ形の表（107列）</summary>
+      <div class="table-wrap table-tall"><table class="grid grid-sheet" id="reason-table"></table></div>
     </details>
   </section>
 

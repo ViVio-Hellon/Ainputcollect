@@ -8,6 +8,13 @@
 
 VBA のコンボは格納の2列目（ロットNO）の一覧で、同じロットが2回キャンセルされると2つ並ぶ。
 ここでも行ごとに選べる（どの行かは日付と時刻で分かる）。
+
+【理由付き登録】（Q16 の回答で足した別の一覧。VBA には無い）
+B列が ﾄｳﾛｸ（登録）で、理由（DB列）が入っている行。**キャンセルではない**ので
+キャンセル一覧には入れず、同じ形（107列・詳細30項目）の別の一覧にする。
+実データでは、キャンセルの直後に同じ理由で登録し直した行がこれに当たる。
+同じロットのキャンセルが取り込んだ月の中にあれば、直前のものを添える
+（無ければ空。前の月にキャンセルしていたなど、取り込んだ範囲の外のこともある）。
 """
 from __future__ import annotations
 
@@ -37,12 +44,27 @@ class CancelRow:
     lot: str
     values: list[str]
     detail: list[dict] = field(default_factory=list)
+    #: 理由付き登録だけ: 同じロットの直前のキャンセル（"2026/10/01 02:31:53"。無ければ空）
+    after_cancel: str = ""
+
+    @property
+    def at(self) -> str:
+        return f"{self.date} {self.time}"
+
+    @property
+    def date(self) -> str:
+        return self.values[STORE_COLUMNS.index(C.COL_DATE)]
+
+    @property
+    def time(self) -> str:
+        return self.values[STORE_COLUMNS.index(C.COL_TIME)]
 
     def to_json(self) -> dict:
         return {"index": self.index, "sheet": self.sheet_name, "file": self.file_name,
                 "row": self.row_no, "lot": self.lot, "values": self.values,
-                "date": self.values[STORE_COLUMNS.index(C.COL_DATE)],
-                "time": self.values[STORE_COLUMNS.index(C.COL_TIME)],
+                "date": self.date, "time": self.time,
+                "reason": self.values[STORE_COLUMNS.index(C.COL_REASON)],
+                "after_cancel": self.after_cancel,
                 "detail": self.detail}
 
 
@@ -65,6 +87,32 @@ class CancelList:
 
 
 def extract(result: CollectResult, cancel_text: str) -> CancelList:
+    """キャンセル一覧。B列が `cancel_text` と一致する行（VBA と同じ判定）。"""
+    return _pick(result, lambda kubun, _reason: kubun == cancel_text)
+
+
+def is_reasoned(kubun, reason, register_text: str = "ﾄｳﾛｸ") -> bool:
+    """理由付き登録か。B列は後ろに空白が付く（'ﾄｳﾛｸ '）ので空白を除いて比べる。"""
+    return formats.raw_text(kubun).strip() == register_text \
+        and bool(formats.raw_text(reason).strip())
+
+
+def extract_reasoned(result: CollectResult, register_text: str = "ﾄｳﾛｸ",
+                     cancels: "CancelList | None" = None) -> CancelList:
+    """理由付き登録の一覧。`cancels` を渡すと、同じロットの直前のキャンセルを添える。"""
+    found = _pick(result, lambda kubun, reason: is_reasoned(kubun, reason, register_text),
+                  relabel={"キャンセル理由": "理由"})
+    if cancels is not None:
+        by_lot: dict[str, list[str]] = {}
+        for row in cancels.rows:
+            by_lot.setdefault(row.lot, []).append(row.at)
+        for row in found.rows:
+            earlier = [at for at in by_lot.get(row.lot, []) if at <= row.at]
+            row.after_cancel = max(earlier) if earlier else ""
+    return found
+
+
+def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = None) -> CancelList:
     first = result.header_sheet()
     header = headers.build(first.sheet if first else None, STORE_COLUMNS)
     rows: list[CancelRow] = []
@@ -72,7 +120,7 @@ def extract(result: CollectResult, cancel_text: str) -> CancelList:
         if day.sheet is None:
             continue
         for row_no in day.rows():
-            if day.value(row_no, C.COL_KUBUN) != cancel_text:
+            if not match(day.value(row_no, C.COL_KUBUN), day.value(row_no, C.COL_REASON)):
                 continue
 
             def value_of(col: int, _row=row_no, _day=day):
@@ -82,5 +130,13 @@ def extract(result: CollectResult, cancel_text: str) -> CancelList:
                 index=len(rows), sheet_name=day.sheet_name, file_name=day.file_name,
                 row_no=row_no, lot=formats.raw_text(value_of(C.COL_LOT)),
                 values=[cell_text(col, value_of(col)) for col in STORE_COLUMNS],
-                detail=detail.build(value_of)))
+                detail=_relabel(detail.build(value_of), relabel)))
     return CancelList(header=header, rows=rows)
+
+
+def _relabel(groups: list[dict], names: "dict[str, str] | None") -> list[dict]:
+    if names:
+        for group in groups:
+            for item in group["fields"]:
+                item["label"] = names.get(item["label"], item["label"])
+    return groups

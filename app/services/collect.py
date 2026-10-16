@@ -73,6 +73,7 @@ class DaySheet:
     registrations: int = 0           # 区分 ﾄｳﾛｸ の行
     continuations: int = 0           # 続き行
     cancels: int = 0                 # 区分 ｷｬﾝｾﾙ の行
+    reasoned: int = 0                # 区分 ﾄｳﾛｸ で理由が入っている行（理由付き登録）
     first_at: str = ""               # いちばん早い記録（2024/06/30 07:06:05）
     last_at: str = ""
 
@@ -149,6 +150,8 @@ def summarize_day(day: DaySheet, cancel_text: str) -> None:
             day.continuations += 1
         elif formats.raw_text(kubun) == "ﾄｳﾛｸ":
             day.registrations += 1
+            if formats.raw_text(day.value(row, C.COL_REASON)).strip():
+                day.reasoned += 1
         if kubun == cancel_text:
             day.cancels += 1
         stamp = _stamp_text(day.value(row, C.COL_DATE), day.value(row, C.COL_TIME))

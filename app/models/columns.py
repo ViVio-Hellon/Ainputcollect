@@ -18,6 +18,7 @@ COL_SEQ = 1              # A SEQ
 COL_KUBUN = 2            # B 区分（ﾄｳﾛｸ / ｷｬﾝｾﾙ / 空白5文字 = 続き行）
 COL_LOT = 3              # C ロットNO（続き行は空白7文字）
 COL_KENSA = 4            # D 検査NO
+COL_REASON = 106         # DB 理由（キャンセルの理由。登録し直しの行にも入る）
 COL_DATE = 107           # DC 修正日付 年月日（'0YYMMDD'）
 COL_TIME = 108           # DD 修正日付 時分秒（'0HHMMSS'）
 COL_RECORD = 109         # DE レコード番号。最終行はこの列で決める（VBA: END_COL + 1）

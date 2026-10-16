@@ -9,6 +9,7 @@
 | file_prefix | "Aインプット履歴一覧_" | 対象ファイル名の頭（後ろに年月6桁と *.xlsx） |
 | sheet_name | "Aインプットログ" | 読むシート |
 | cancel_text | "ｷｬﾝｾﾙ" | 区分（B列）がこれと一致する行をキャンセルとして集める |
+| register_text | "ﾄｳﾛｸ" | 区分（B列）がこれ（後ろの空白は除く）で理由（DB列）が入った行を「理由付き登録」に集める（Q16） |
 | export_dir | （なし） | CSV の保存先。空ならドキュメントの下の「アイカス実績照会」 |
 | log_dir | （なし） | 出来事の記録（ログ）の置き場所。空ならこの端末の `%LOCALAPPDATA%\\AinputCollect\\logs` |
 
@@ -39,6 +40,7 @@ _DEFAULTS: dict[str, Any] = {
     "file_prefix": "Aインプット履歴一覧_",
     "sheet_name": "Aインプットログ",
     "cancel_text": "ｷｬﾝｾﾙ",
+    "register_text": "ﾄｳﾛｸ",
     "export_dir": "",
     "log_dir": "",
 }
@@ -60,6 +62,7 @@ class Settings:
     sheet_name: str
     cancel_text: str
     export_dir: Path
+    register_text: str = "ﾄｳﾛｸ"
     log_dir: Path = Path()
     load_error: str = ""
     #: それぞれの置き場所がどこで決まったか（env / user / file / default）
@@ -135,6 +138,7 @@ def load() -> Settings:
         file_prefix=values["file_prefix"],
         sheet_name=values["sheet_name"],
         cancel_text=values["cancel_text"],
+        register_text=values["register_text"],
         export_dir=places["export_dir"],
         log_dir=places["log_dir"],
         load_error=error,

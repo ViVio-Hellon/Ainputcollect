@@ -14,13 +14,16 @@ from app.services import cancels, collect, lot_history
 _lock = threading.Lock()
 _result: Optional[collect.CollectResult] = None
 _cancels: Optional[cancels.CancelList] = None
+_reasoned: Optional[cancels.CancelList] = None
 
 
 def set_result(result: collect.CollectResult) -> None:
-    global _result, _cancels
-    built = cancels.extract(result, config.load().cancel_text)
+    global _result, _cancels, _reasoned
+    settings = config.load()
+    built = cancels.extract(result, settings.cancel_text)
+    reasoned = cancels.extract_reasoned(result, settings.register_text, built)
     with _lock:
-        _result, _cancels = result, built
+        _result, _cancels, _reasoned = result, built, reasoned
 
 
 def current() -> Optional[collect.CollectResult]:
@@ -33,6 +36,12 @@ def cancel_list() -> Optional[cancels.CancelList]:
         return _cancels
 
 
+def reasoned_list() -> Optional[cancels.CancelList]:
+    """理由付き登録の一覧（Q16）。"""
+    with _lock:
+        return _reasoned
+
+
 def lot(keyword: object) -> lot_history.LotHistory:
     result = current()
     if result is None:
@@ -42,6 +51,6 @@ def lot(keyword: object) -> lot_history.LotHistory:
 
 def clear() -> None:
     """試験用。"""
-    global _result, _cancels
+    global _result, _cancels, _reasoned
     with _lock:
-        _result, _cancels = None, None
+        _result, _cancels, _reasoned = None, None, None

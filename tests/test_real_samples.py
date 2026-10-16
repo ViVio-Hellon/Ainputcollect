@@ -42,6 +42,13 @@ class 実データ(unittest.TestCase):
         self.assertEqual(len(rows), 6)
         self.assertEqual(rows[0]["values"][-2:], ["2024.06.30", "08:13:09"])
 
+    def test_理由付き登録_キャンセルは取り込んだ月に無い(self):
+        from app.services import cancels
+        rows = cancels.extract_reasoned(self.july, self.settings.register_text,
+                                        cancels.extract(self.july, self.settings.cancel_text)).rows
+        self.assertEqual([(r.lot, r.time, r.after_cancel) for r in rows],
+                         [("N615A52", "00:03:50", ""), ("N615B51", "00:08:05", "")])
+
     def test_00時台の時刻(self):
         rows = lot_history.search(self.july, "N615A52").table()
         self.assertEqual(rows[0]["values"][-2:], ["2024.07.02", "00:03:50"])
@@ -75,6 +82,13 @@ class 実データ_キャンセルあり(unittest.TestCase):
         self.assertEqual((v["検番"], v["引当"], v["重量"], v["厚1"], v["厚2"], v["巾2"]),
                          ("N690996", "60918030", "6574.0", "0.297", "0.302", "1260.0"))
         self.assertTrue(v["担当者"])
+
+    def test_理由付き登録はキャンセルの直後の登録し直し(self):
+        from app.services import cancels
+        cancel_list = cancels.extract(self.october, self.settings.cancel_text)
+        rows = cancels.extract_reasoned(self.october, self.settings.register_text, cancel_list).rows
+        self.assertEqual([(r.lot, r.time, r.after_cancel) for r in rows],
+                         [("L7033R0", "02:32:11", "2026/10/01 02:31:53")])
 
     def test_ロット履歴は新しい順(self):
         rows = lot_history.search(self.october, "L7033R0").table()

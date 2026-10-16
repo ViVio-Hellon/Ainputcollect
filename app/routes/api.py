@@ -4,8 +4,9 @@
     POST /api/collect       取込を始める {"yyyymm": "202407"}（202 / 400 / 409）
     GET  /api/jobs          取込の進捗
     GET  /api/cancels       キャンセル一覧（格納シート相当）と詳細30項目
+    GET  /api/reasoned      理由付き登録の一覧（Q16。キャンセルではない登録で、理由が入っている行）
     GET  /api/lot?no=…      ロット履歴（摘出シート相当）
-    POST /api/export        CSV に保存 {"kind": "cancels"} / {"kind": "lot", "no": "…"}
+    POST /api/export        CSV に保存 {"kind": "cancels"} / {"kind": "reasoned"} / {"kind": "lot", "no": "…"}
     POST /api/open-folder   フォルダーをエクスプローラーで開く {"which": "export" | "log" | "source"}（Windows のみ）
 
 業務の判断はすべてここから先（services）で行い、画面は返した形を表に並べるだけ。
@@ -69,6 +70,7 @@ def register(web: WebApp) -> None:
         if result is not None:
             first, last = result.period
             cancels = state.cancel_list()
+            reasoned = state.reasoned_list()
             payload.update({
                 "yyyymm": result.yyyymm,
                 "month_label": f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分",
@@ -76,10 +78,12 @@ def register(web: WebApp) -> None:
                 "period": {"first": first, "last": last},
                 "loaded_at": datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
                 "cancel_count": len(cancels.rows) if cancels else 0,
+                "reasoned_count": len(reasoned.rows) if reasoned else 0,
                 "days": [{
                     "file": d.file_name, "sheet": d.sheet_name, "has_sheet": d.has_sheet,
                     "rows": max(0, d.last_row - 5), "registrations": d.registrations,
                     "continuations": d.continuations, "cancels": d.cancels,
+                    "reasoned": d.reasoned,
                     "first_at": d.first_at, "last_at": d.last_at,
                 } for d in result.days],
                 "changed": collect.changed_files(result, settings),
@@ -102,8 +106,10 @@ def register(web: WebApp) -> None:
                 return _Outcome(False, str(exc))
             state.set_result(result)
             cancels = state.cancel_list()
+            reasoned = state.reasoned_list()
             return _Outcome(True, f"{result.files}ファイルを取り込みました。"
-                                  f"キャンセル {len(cancels.rows) if cancels else 0}件")
+                                  f"キャンセル {len(cancels.rows) if cancels else 0}件・"
+                                  f"理由付き登録 {len(reasoned.rows) if reasoned else 0}件")
 
         try:
             job = jobs.get_registry().start("collect", f"{yyyymm[:4]}年{yyyymm[4:]}月分の取込", work)
@@ -124,6 +130,15 @@ def register(web: WebApp) -> None:
         if cancels is None:
             return json_response({"loaded": False, "rows": [], "lots": [], "count": 0})
         payload = cancels.to_json()
+        payload["loaded"] = True
+        return json_response(payload)
+
+    @web.route("GET", "/api/reasoned")
+    def get_reasoned(_request: Request) -> Response:
+        reasoned = state.reasoned_list()
+        if reasoned is None:
+            return json_response({"loaded": False, "rows": [], "lots": [], "count": 0})
+        payload = reasoned.to_json()
         payload["loaded"] = True
         return json_response(payload)
 
@@ -149,6 +164,11 @@ def register(web: WebApp) -> None:
             header = cancels.header.to_json()
             rows = [r.values for r in cancels.rows]
             base = f"キャンセル一覧_{result.yyyymm}"
+        elif kind == "reasoned":
+            reasoned = state.reasoned_list()
+            header = reasoned.header.to_json()
+            rows = [r.values for r in reasoned.rows]
+            base = f"理由付き登録_{result.yyyymm}"
         elif kind == "lot":
             try:
                 history = state.lot(body.get("no", ""))

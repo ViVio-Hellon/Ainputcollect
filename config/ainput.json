@@ -3,6 +3,7 @@
   "file_prefix": "Aインプット履歴一覧_",
   "sheet_name": "Aインプットログ",
   "cancel_text": "ｷｬﾝｾﾙ",
+  "register_text": "ﾄｳﾛｸ",
   "export_dir": "",
   "log_dir": ""
 }

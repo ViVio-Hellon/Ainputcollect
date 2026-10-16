@@ -4,44 +4,21 @@ import { api, appAlive, onConnectionTrouble, onDown, onStale, screenId, setScree
 import { flushPending, rememberDown, reportCut, startErrorReport } from "./errors.js";
 import { loadList, logsDirty, logsShown, openSheet, setBadge, startLogs } from "./logs.js";
 import { settingsShown, startSettings } from "./settings.js";
+import { makeRowList, renderSheetTable } from "./rowlist.js";
 import { $, busy, el, onOpenLog, showError, toast } from "./ui.js";
 
 const APP = window.APP;
 
 let current = null;      // /api/state
-let cancels = null;      // /api/cancels
-let selectedIndex = -1;  // キャンセル一覧で選んでいる行
 let lotShown = "";       // ロット履歴に出しているロット
 let stopped = false;     // 終了したあとは心拍を送らない
 let problemShown = false;
 
-const NUMERIC = /^-?\d+(\.\d+)?$/;
-
-// シートと同じ2段の見出しの表
-function renderSheetTable(table, header, rows, rowClass) {
-  table.replaceChildren();
-  const thead = el("thead");
-  const top = el("tr");
-  for (const cell of header.top) top.append(el("th", { colspan: cell.span > 1 ? cell.span : null, text: cell.text }));
-  const names = el("tr");
-  header.names.forEach((name, i) => {
-    names.append(el("th", {}, name, el("span", { class: "letter", text: header.letters[i] })));
-  });
-  thead.append(top, names);
-  const tbody = el("tbody");
-  for (const row of rows) {
-    const tr = el("tr", { class: rowClass ? rowClass(row) : null, title: row.file ? `${row.file} の ${row.row} 行目（シート ${row.sheet}）` : null });
-    for (const value of row.values) tr.append(el("td", { class: NUMERIC.test(value) ? "num" : null, text: value }));
-    tbody.append(tr);
-  }
-  table.append(thead, tbody);
-}
-
 // ------------------------------------------------------------------
 // タブ
 // ------------------------------------------------------------------
-const TABS = ["collect", "cancels", "lot", "settings", "logs"];
-const TAB_NAMES = { collect: "取込", cancels: "キャンセル一覧", lot: "ロット履歴", settings: "設定", logs: "ログ" };
+const TABS = ["collect", "cancels", "reasoned", "lot", "settings", "logs"];
+const TAB_NAMES = { collect: "取込", cancels: "キャンセル一覧", reasoned: "理由付き登録", lot: "ロット履歴", settings: "設定", logs: "ログ" };
 
 function showTab(name) {
   setScreen(TAB_NAMES[name] || name);
@@ -112,9 +89,10 @@ function renderState() {
         el("td", { text: d.file }), el("td", { text: d.sheet || "—" }),
         el("td", { class: "num", text: String(d.rows) }), el("td", { class: "num", text: String(d.registrations) }),
         el("td", { class: "num", text: String(d.continuations) }), el("td", { class: "num", text: String(d.cancels) }),
+        el("td", { class: "num", text: String(d.reasoned ?? 0) }),
         el("td", { text: period })));
     }
-    $("days-summary").textContent = `${s.month_label}・キャンセル ${s.cancel_count}件`;
+    $("days-summary").textContent = `${s.month_label}・キャンセル ${s.cancel_count}件・理由付き登録 ${s.reasoned_count}件`;
     if (!$("yyyymm").value) $("yyyymm").value = s.yyyymm;
   }
   if (s.job) watchJob();
@@ -212,81 +190,35 @@ $("recollect").addEventListener("click", () => {
 
 // ------------------------------------------------------------------
 // キャンセル一覧（格納シート ＋ フォームの詳細30項目）
+// 理由付き登録（Q16。B列が ﾄｳﾛｸ で理由が入った行。キャンセルではないので別の一覧）
 // ------------------------------------------------------------------
+const monthLabel = () => (current && current.month_label) || "この月";
+const cancelView = makeRowList({
+  prefix: "cancel", path: "/api/cancels", name: "キャンセル一覧", monthLabel,
+  noneText: (month) => `${month}にキャンセルはありません（区分が ｷｬﾝｾﾙ の行が0件）。`,
+  pickText: "一覧から選ぶか、ロットNOを入れると、キャンセルした行の30項目を出します。",
+  columns: [
+    { head: "年月日", value: (r) => r.date }, { head: "時分秒", value: (r) => r.time },
+    { head: "ロットNO", value: (r) => r.lot }, { head: "検査NO", value: (r, f) => f("検番") },
+    { head: "端末ID", value: (r, f) => f("端末ID") }, { head: "担当者", value: (r, f) => f("担当者") },
+    { head: "理由", value: (r, f) => f("キャンセル理由") },
+  ],
+}, toNarrowAlnum);
+const reasonView = makeRowList({
+  prefix: "reason", path: "/api/reasoned", name: "理由付き登録", monthLabel,
+  noneText: (month) => `${month}に理由付きの登録はありません（区分が ﾄｳﾛｸ で理由が入った行が0件）。`,
+  pickText: "一覧から選ぶか、ロットNOを入れると、その登録の30項目を出します。",
+  columns: [
+    { head: "年月日", value: (r) => r.date }, { head: "時分秒", value: (r) => r.time },
+    { head: "ロットNO", value: (r) => r.lot }, { head: "検査NO", value: (r, f) => f("検番") },
+    { head: "端末ID", value: (r, f) => f("端末ID") }, { head: "担当者", value: (r, f) => f("担当者") },
+    { head: "理由", value: (r) => r.reason },
+    { head: "直前のキャンセル", value: (r) => (r.after_cancel ? r.after_cancel.slice(5) : "—") },
+  ],
+}, toNarrowAlnum);
+
 async function loadCancels() {
-  cancels = await api("GET", "/api/cancels");
-  renderCancels();
-}
-
-function renderCancels() {
-  const c = cancels;
-  const badge = $("cancel-badge");
-  badge.hidden = !(c && c.loaded);
-  badge.textContent = c && c.loaded ? String(c.count) : "";
-  const empty = $("cancel-empty");
-  const has = c && c.loaded && c.count > 0;
-  $("cancel-main").hidden = !has;
-  $("cancel-full").hidden = !has;
-  empty.hidden = has;
-  $("cancel-count").textContent = c && c.loaded ? `${c.count}件` : "";
-  if (!c || !c.loaded) {
-    empty.textContent = "まだ取り込んでいません。「取込」で年月を指定してください。";
-    return;
-  }
-  if (!has) {
-    empty.textContent = `${current ? current.month_label : "この月"}にキャンセルはありません（区分が ｷｬﾝｾﾙ の行が0件）。`;
-    return;
-  }
-  const list = $("cancel-lots");
-  list.replaceChildren(...c.lots.map((lot) => el("option", { value: lot })));
-
-  const tbody = $("cancel-list").querySelector("tbody");
-  tbody.replaceChildren();
-  for (const row of c.rows) {
-    const field = (label) => {
-      for (const g of row.detail) for (const f of g.fields) if (f.label === label) return f.value;
-      return "";
-    };
-    const tr = el("tr", { "data-index": row.index, tabindex: "0", "aria-selected": "false",
-      title: `${row.file} の ${row.row} 行目` },
-      el("td", { text: row.date }), el("td", { text: row.time }), el("td", { text: row.lot }),
-      el("td", { text: field("検番") }), el("td", { text: field("端末ID") }),
-      el("td", { text: field("担当者") }), el("td", { text: field("キャンセル理由") }));
-    tr.addEventListener("click", () => selectCancel(row.index, { setInput: true }));
-    tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectCancel(row.index, { setInput: true }); } });
-    tbody.append(tr);
-  }
-  renderSheetTable($("cancel-table"), c.header, c.rows);
-  if (selectedIndex >= c.count) selectedIndex = -1;
-  selectCancel(selectedIndex);
-}
-
-function selectCancel(index, { setInput = false } = {}) {
-  selectedIndex = index;
-  for (const tr of $("cancel-list").querySelectorAll("tbody tr")) {
-    tr.setAttribute("aria-selected", Number(tr.dataset.index) === index ? "true" : "false");
-  }
-  const row = index >= 0 && cancels ? cancels.rows[index] : null;
-  $("detail-missing").hidden = true;
-  if (setInput && row) $("cancel-lot").value = row.lot;
-  renderDetail(row);
-}
-
-function renderDetail(row) {
-  const body = $("detail-body");
-  body.replaceChildren();
-  $("detail-where").textContent = row ? `${row.date} ${row.time}・${row.file} の ${row.row} 行目` : "";
-  if (!row) {
-    body.append(el("p", { class: "muted", text: "一覧から選ぶか、ロットNOを入れると、キャンセルした行の30項目を出します。" }));
-    return;
-  }
-  for (const group of row.detail) {
-    const grid = el("div", { class: "detail-grid" });
-    for (const f of group.fields) {
-      grid.append(el("div", { title: `${f.control}（元の ${f.letter} 列）` }, el("span", { text: f.label }), el("b", { text: f.value })));
-    }
-    body.append(el("section", { class: "detail-group" }, el("h3", { text: group.group }), grid));
-  }
+  await Promise.all([cancelView.load(), reasonView.load()]);
 }
 
 function normalizeLotInput(input) {
@@ -295,31 +227,9 @@ function normalizeLotInput(input) {
   return value;
 }
 
-function bindLotInput(input) {
-  // IME の変換中は欄を書き換えない（python-web-tools で文字が重なった不具合の対策）
-  input.addEventListener("input", (e) => { if (!e.isComposing) normalizeLotInput(input); });
-  input.addEventListener("compositionend", () => normalizeLotInput(input));
-}
-
-bindLotInput($("cancel-lot"));
-bindLotInput($("lot-no"));
-
-$("cancel-lot").addEventListener("input", (e) => {
-  if (e.isComposing || !cancels || !cancels.rows) return;
-  const value = $("cancel-lot").value;
-  const hit = cancels.rows.find((r) => r.lot === value);
-  if (hit) selectCancel(hit.index);
-});
-$("cancel-lot").addEventListener("change", () => {
-  const value = normalizeLotInput($("cancel-lot"));
-  if (!value || !cancels || !cancels.rows) return;
-  const hit = cancels.rows.find((r) => r.lot === value);
-  if (hit) { selectCancel(hit.index); return; }
-  selectCancel(-1);
-  const box = $("detail-missing");
-  box.hidden = false;
-  box.textContent = `${value} はキャンセル一覧にありません。ロット履歴で探せます。`;
-});
+// IME の変換中は欄を書き換えない（python-web-tools で文字が重なった不具合の対策）
+$("lot-no").addEventListener("input", (e) => { if (!e.isComposing) normalizeLotInput($("lot-no")); });
+$("lot-no").addEventListener("compositionend", () => normalizeLotInput($("lot-no")));
 
 async function saveCsv(button, body) {
   await busy(button, async () => {
@@ -341,6 +251,8 @@ async function openFolder(button) {
 
 $("cancel-csv").addEventListener("click", (e) => saveCsv(e.currentTarget, { kind: "cancels" }));
 $("cancel-folder").addEventListener("click", (e) => openFolder(e.currentTarget));
+$("reason-csv").addEventListener("click", (e) => saveCsv(e.currentTarget, { kind: "reasoned" }));
+$("reason-folder").addEventListener("click", (e) => openFolder(e.currentTarget));
 $("lot-folder").addEventListener("click", (e) => openFolder(e.currentTarget));
 
 // ------------------------------------------------------------------

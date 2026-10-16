@@ -240,6 +240,7 @@ def request_label(method: str, path: str, data: Any = None) -> str:
         return f"取込を始める（{data.get('yyyymm')}）"
     if path == "/api/export" and isinstance(data, dict):
         return {"cancels": "キャンセル一覧をCSVに保存",
+                "reasoned": "理由付き登録をCSVに保存",
                 "lot": "ロット履歴をCSVに保存"}.get(str(data.get("kind")), "CSVに保存")
     if path == "/api/open-folder" and isinstance(data, dict) and data.get("which"):
         return {"export": "CSVの保存先を開く", "log": "ログの置き場所を開く",
