@@ -4,10 +4,15 @@
 python-web-tools の `process_manager.py` から、モードとデスクトップ版の扱いを除いて
 持ってきた。**このアプリだけを止める。** 同じPCで動く別の Python アプリは巻き添えにしない。
 
-    1. まずアプリ自身へ正常終了を頼む（POST /api/shutdown）
+    1. まずアプリ自身へ正常終了を頼む（POST /api/shutdown）。起動に失敗して待機画面で
+       理由を出しているあいだも、この頼みに答えて止まる
     2. 応答しないときだけ、記録したPIDを使う
-    3. 止める前に、そのPIDが本当にこのアプリか（コマンドラインに置き場所が入っているか）を確かめる
+    3. 止める前に、そのPIDが本当にこのアプリか（コマンドラインに置き場所が入っているか、
+       またはそのPIDのアプリ自身が /api/health で同じ置き場所・同じPIDと答えたか）を確かめる
     4. python.exe をプロセス名で一括に止めることはしない
+    5. **「止めました」と言う前に、プロセスが本当に居なくなったかを確かめる。** 居残っていれば
+       そう言い、PID を出す（前は確かめずに「強制終了しました」と出していた。Python が残ると
+       アプリのフォルダを消せない）
 
 使い方:
 
@@ -27,6 +32,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 import urllib.error
@@ -95,11 +101,13 @@ def stop(*, force: bool = False) -> StopResult:
         result.message = (f"止めませんでした: {'、'.join(result.busy_jobs)}\n"
                           "    中断して止めるには --force を付けてください")
         return result
-    if asked.get("ok") and _wait_gone(info.port, GRACEFUL_WAIT_SEC):
+    # 待ち受けが閉じただけでは終わっていない（後片付けの途中で固まることがある）。PID でも確かめる
+    if asked.get("ok") and _wait_gone(info.port, GRACEFUL_WAIT_SEC) \
+            and _wait_pid_gone(info.pid, GRACEFUL_WAIT_SEC):
         launch_guard.remove_lock()
         result.stopped, result.method, result.message = True, "graceful", "正常に終了しました"
         return result
-    return _stop_by_pid(info, result, force=force)
+    return _stop_by_pid(info, result, force=force, health=health)
 
 
 def _request_shutdown(port: int, token: str, *, force: bool) -> dict:
@@ -125,17 +133,18 @@ def _request_shutdown(port: int, token: str, *, force: bool) -> dict:
         return {"ok": False}
 
 
-def _stop_by_pid(info, result: StopResult, *, force: bool) -> StopResult:
+def _stop_by_pid(info, result: StopResult, *, force: bool,
+                 health: Optional[dict] = None) -> StopResult:
     if not launch_guard.is_process_alive(info.pid):
         launch_guard.remove_lock()
         result.stopped, result.method, result.message = True, "already-gone", "すでに終了していました"
         return result
-    if not _looks_like_our_process(info):
+    if not _looks_like_our_process(info, health):
         result.message = (f"pid {info.pid} はこのアプリではないようなので止めません。\n"
                           f"    手動で確認してください（ロック: {launch_guard.lock_path()}）")
         return result
     try:
-        os.kill(info.pid, signal.SIGTERM)
+        os.kill(info.pid, signal.SIGTERM)   # Windows ではこれで終わらせる（TerminateProcess）
     except OSError as exc:
         result.message = f"停止できませんでした: {exc}"
         return result
@@ -144,25 +153,63 @@ def _stop_by_pid(info, result: StopResult, *, force: bool) -> StopResult:
         result.stopped, result.method, result.message = True, "sigterm", "終了しました"
         return result
     if not force:
-        result.message = "終了要求に応じません。強制的に止めるには --force を付けてください"
+        result.message = (f"終了要求に応じません（pid {info.pid}）。"
+                          "強制的に止めるには --force を付けてください")
         return result
-    try:
-        os.kill(info.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-    except OSError as exc:
-        result.message = f"強制終了できませんでした: {exc}"
+    problem = _kill_hard(info.pid)
+    if problem:
+        result.message = f"強制終了できませんでした（pid {info.pid}）: {problem}"
+        return result
+    if not _wait_pid_gone(info.pid, FORCE_WAIT_SEC):
+        # **確かめずに「止めました」と言わない。** ロックも残す（次の起動が気づけるように）
+        result.message = (f"強制終了を送りましたが、まだ残っています（pid {info.pid}）。\n"
+                          "    タスクマネージャーの「詳細」で、この PID の python / pythonw を終了してください")
         return result
     launch_guard.remove_lock()
-    result.stopped, result.method, result.message = True, "sigkill", "強制終了しました"
+    result.stopped, result.method, result.message = True, "kill", "強制終了しました"
     return result
 
 
-def _looks_like_our_process(info) -> bool:
+def _kill_hard(pid: int) -> str:
+    """強制終了。Windows は子プロセス（フォルダー選択の画面など）ごと止める。失敗の理由を返す。"""
+    if os.name == "nt":
+        try:
+            done = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                  capture_output=True, text=True, timeout=15,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as exc:
+            return str(exc)
+        if done.returncode != 0 and launch_guard.is_process_alive(pid):
+            return (done.stderr or done.stdout).strip() or f"taskkill の戻り値 {done.returncode}"
+        return ""
+    try:
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except ProcessLookupError:
+        return ""
+    except OSError as exc:
+        return str(exc)
+    return ""
+
+
+def _same_place(a: str, b: str) -> bool:
+    def norm(text: str) -> str:
+        text = os.path.normpath(str(text or "")).replace("\\", "/").rstrip("/")
+        return text.lower() if os.name == "nt" else text
+    return bool(a) and bool(b) and norm(a) == norm(b)
+
+
+def _looks_like_our_process(info, health: Optional[dict] = None) -> bool:
     """コマンドラインが「このアプリの start_app.py」を実行しているか。取れなければ止めない。
 
     Start.vbs と start.bat は start_app.py を絶対パスで渡すので、置き場所ごと照合できる。
     置き場所とファイル名を別々に見ると、それを文字として含むだけの別のプロセス
     （たとえばコマンドを打ったシェル）を取り違える。
     """
+    # そのPIDのアプリ自身が「このアプリ・この置き場所・このPID」と答えたなら、それが証拠になる
+    # （相対パスで起動された・コマンドラインを読めない端末でも止められるように）
+    if health and launch_guard.is_our_app(health) and health.get("pid") == info.pid \
+            and _same_place(str(health.get("app_root", "")), info.app_root or str(APP_ROOT)):
+        return True
     cmdline = launch_guard.process_command_line(info.pid)
     if not cmdline:
         return False

@@ -216,8 +216,11 @@ _browse_lock = threading.Lock()
 
 def _run_dialog(initial: str, title: str) -> str:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    # 作業フォルダーをアプリのフォルダーにしない（開いたまま残ると、アプリのフォルダーを消せなくなる）
+    import tempfile
     done = subprocess.run([sys.executable, "-I", "-c", _BROWSE_SCRIPT, initial, title],
-                          capture_output=True, timeout=BROWSE_TIMEOUT_SEC, creationflags=flags)
+                          capture_output=True, timeout=BROWSE_TIMEOUT_SEC, creationflags=flags,
+                          cwd=tempfile.gettempdir())
     if done.returncode != 0:
         tail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
         raise PlaceError(f"フォルダーを選ぶ画面を出せませんでした（{tail[0]}）。"

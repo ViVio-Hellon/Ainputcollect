@@ -4,6 +4,12 @@ python-web-tools は waitress で待ち受けているが、ラインPCには入
 標準ライブラリの `wsgiref` にスレッドを足して使う。相手は同じPCのブラウザー1つなので、
 これで足りる。
 
+【待機画面でも止められる】
+本体を組み立てられなかったとき（フォルダの一部が欠けた・設定が壊れた など）、Python は
+待機画面で理由を出したまま残る。そのあいだも stop.bat（`POST /api/shutdown`）に**答えて止まる**。
+前は「起動しています」（503）と断っていたので、stop.bat が PID で止めるしかなく、
+それもできないと Python が残り、アプリのフォルダを消せなくなった（all-tools で起きたこと）。
+
 【待機画面と本体の入れ替え】（python-web-tools の boot_server.py と同じ考え方）
 待ち受けを先に始めて、本体ができるまでは待機画面（`loading.html`）と
 `/api/health`（ready=false）だけを答える。本体ができたら `Handover.install()` で
@@ -11,6 +17,8 @@ python-web-tools は waitress で待ち受けているが、ラインPCには入
 """
 from __future__ import annotations
 
+import hmac
+import json
 import os
 import socket
 import socketserver
@@ -89,6 +97,8 @@ class BootApp:
         self.stage = "アプリを準備しています"
         self.startup_error = ""
         self.started_at = time.time()
+        #: 止める合図を受けたら呼ぶ（start_app の request_stop）。まだ無ければ 503 で断る
+        self.on_shutdown: Optional[Callable[[str], None]] = None
 
     def mark_stage(self, stage: str) -> None:
         self.stage = stage
@@ -113,10 +123,25 @@ class BootApp:
             "job": None,
         }
 
+    def shutdown(self, request: Request):
+        """待機画面のあいだの停止。鍵（app.lock の token）を確かめてから止める。"""
+        given = request.header("X-Tool-Token") or str(request.json().get("token", ""))
+        if not given or not hmac.compare_digest(given.encode("utf-8"), self.token.encode("utf-8")):
+            return error_response("token", "鍵が違います", 403)
+        if self.on_shutdown is None:
+            return error_response("starting", "起動しています。しばらくお待ちください。", 503)
+        reason = str(request.json().get("reason") or "停止の要求（待機画面のあいだ）")[:120]
+        timer = threading.Timer(0.2, self.on_shutdown, args=(reason,))
+        timer.daemon = True
+        timer.start()
+        return json_response({"stopped": True, "stage": self.stage})
+
     def __call__(self, environ: dict, start_response: Callable):
         request = Request.from_environ(environ)
         if request.path == "/api/health":
             return send(json_response(self.health()), start_response)
+        if request.path == "/api/shutdown" and request.method == "POST":
+            return send(self.shutdown(request), start_response)
         if request.path in ("/", ""):
             try:
                 page = LOADING_PAGE.read_text(encoding="utf-8")

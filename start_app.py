@@ -36,6 +36,9 @@ if str(APP_ROOT) not in sys.path:
 
 MIN_PYTHON = (3, 9)
 EXIT_WAIT_SEC = 6.0
+# 本体を組み立てられなかったとき、待機画面で理由を出しておく長さ（秒）。
+# そのあいだも stop.bat で止まる。過ぎたら自分で終わる（フォルダを掴んだまま残らない）
+FAILED_WAIT_SEC = 120.0
 
 
 class StartupError(RuntimeError):
@@ -228,15 +231,25 @@ def start(*, open_browser: bool = True) -> int:
     def request_stop(reason: str = "") -> None:
         if not stop_event.is_set():
             stop_reason["text"] = reason or "停止の要求"
-            log().info("終了します（%s）", stop_reason["text"])
-            event_log.note(f"終了します（{stop_reason['text']}）", label="アプリの終了")
+            # **止めることを先に決める。** 記録が書けなくても（部品が欠けていても）止まる
             stop_event.set()
+            try:
+                log().info("終了します（%s）", stop_reason["text"])
+                event_log.note(f"終了します（{stop_reason['text']}）", label="アプリの終了")
+            except Exception:  # noqa: BLE001 - 記録で止まるのを妨げない
+                pass
 
     def idle_stop() -> None:
         watch = idle_exit.get()
         why = watch.last_reason if watch is not None else ""
         request_stop(f"自動終了: {why or '画面が無くなった'}")
 
+    # 本体を組み立てる前に、止める口を開けておく。組み立てに失敗して待機画面で理由を
+    # 出しているあいだも、stop.bat（POST /api/shutdown）と終了のシグナルで止まれるように
+    boot.on_shutdown = request_stop
+    _install_signal_handlers(request_stop)
+    previous = check_previous_run()
+    write_run_mark()
     try:
         boot.mark_stage("画面を準備しています")
         import app
@@ -246,8 +259,6 @@ def start(*, open_browser: bool = True) -> int:
         handover.install(webapp)
         idle_exit.install(idle_stop, registry.is_busy)
         log().info("準備ができました（起動から %.2f秒）", time.monotonic() - boot_at)
-        previous = check_previous_run()
-        write_run_mark()
         if previous:
             log().warning(previous)
         event_log.note(f"起動しました（{app_config.version_label()}・ポート {port}・PID {os.getpid()}・"
@@ -255,13 +266,19 @@ def start(*, open_browser: bool = True) -> int:
     except Exception as exc:  # noqa: BLE001 - 理由を待機画面に出す
         log().exception("本体の準備に失敗しました")
         boot.mark_error(f"本体の準備に失敗しました: {exc}\nログ: {app_config.local_dir('logs')}")
-        # 待機画面に理由が出るよう、しばらく待ち受けを残す
-        stop_event.wait(120)
+        # 待機画面に理由が出るよう、しばらく待ち受けを残す（stop.bat が来たらすぐ止まる）
+        stop_event.wait(FAILED_WAIT_SEC)
         srv.stop()
+        thread.join(timeout=EXIT_WAIT_SEC)
         launch_guard.remove_lock(only_pid=os.getpid())
+        write_run_mark(ended=stop_reason["text"] or "本体の準備に失敗した")
+        log().info("終了しました（本体の準備に失敗したため）")
+        if thread.is_alive():
+            import logging
+            logging.shutdown()
+            os._exit(1)
         return 1
 
-    _install_signal_handlers(request_stop)
     try:
         while not stop_event.wait(0.5):
             if not thread.is_alive():
