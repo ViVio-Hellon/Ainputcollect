@@ -27,12 +27,27 @@ class 紙の組み立て(unittest.TestCase):
         self.assertEqual(text.count(">v5<"), 1)
         self.assertIn("1 / 3", text)
 
-    def test_紙は開くと印刷の窓を出し_帯は印刷に出ない(self):
+    def test_紙は開くと印刷の窓を出し_帯と案内は紙に出ない(self):
         text = printing.page("題", "副題", "<p>中身</p>")
         self.assertIn("window.print()", text)
-        self.assertIn("@media print { .bar { display: none; }", text)
+        self.assertIn("@media print { .bar, .hint { display: none !important; } }", text)
         self.assertIn("size: A4 landscape", text)
         self.assertIn("size: A4 portrait", printing.page("題", "", "", landscape=False))
+
+    def test_紙の端から5mm以上内側_余白は紙の中で取る(self):
+        # 印刷の窓で余白を「なし」にされても同じ位置に刷れるよう、@page の余白は 0 にして
+        # 紙の中（.paper）で空ける（coil-packing-tools と同じ決まり）
+        text = printing.page("題", "", "")
+        self.assertIn("@page { size: A4 landscape; margin: 0; }", text)
+        self.assertIn(f".paper {{ padding: {printing.MARGIN_MM:g}mm; box-decoration-break: clone;", text)
+        self.assertGreaterEqual(printing.MARGIN_MM, printing.SAFE_MARGIN_MM)
+        with self.assertRaises(ValueError):
+            printing.page("題", "", "", margin_mm=4)
+
+    def test_表が紙より広くなったら紙の幅まで縮める(self):
+        text = printing.page("題", "", "")
+        self.assertIn("var room = 283 * 96 / 25.4;", text)          # 297 − 6 × 2 − 2
+        self.assertIn("var room = 196 * 96 / 25.4;", printing.page("題", "", "", landscape=False))
 
 
 class 印刷の操作(unittest.TestCase):
