@@ -17,6 +17,7 @@ class LotTab:
     def __init__(self, window) -> None:
         self.window = window
         self.shown_no = ""
+        self.terminal = ""        # 描いたときの端末IDの絞り込み
         self.frame = ttk.Frame(window.notebook, padding=12)
         bar = ttk.Frame(self.frame, style="Card.TFrame", padding=(12, 8))
         bar.pack(fill="x")
@@ -57,12 +58,15 @@ class LotTab:
 
     def search(self, value: str = "", *, quiet: bool = False) -> None:
         value = to_narrow_alnum(value or self.no.get())
-        ok, history = self.window.do(f"ロット履歴を探す（{value or '空'}）", lambda: actions.lot(value),
-                                     input={"no": value}, quiet_refusal=quiet, record_ok=not quiet)
+        terminal = self.window.terminal
+        ok, history = self.window.do(f"ロット履歴を探す（{value or '空'}）", lambda: actions.lot(value, terminal),
+                                     input={"no": value, "terminal": terminal}, quiet_refusal=quiet,
+                                     record_ok=not quiet)
         if not ok:
             return
         data = history.to_json()
         self.shown_no = data["keyword"]
+        self.terminal = terminal
         self.no.set(data["keyword"])
         for widget in (self.csv, self.print_button):
             widget.state(["!disabled"] if data["count"] else ["disabled"])
@@ -70,27 +74,35 @@ class LotTab:
             self.table.pack_forget()
             self.summary.configure(text="")
             span = self.window.view.span_label if self.window.view and self.window.view.loaded else "取り込んだ期間"
-            self.empty.configure(text=f"{data['keyword']} は{span}の日次ファイルに見つかりません。")
+            if terminal and data["all_blocks"]:
+                self.empty.configure(text=f"{data['keyword']} は端末ID {terminal} では見つかりません"
+                                          f"（全部の端末なら 登録 {data['all_blocks']}回）。上の「端末ID」で替えられます。")
+            else:
+                self.empty.configure(text=f"{data['keyword']} は{span}の日次ファイルに見つかりません。")
             self.empty.pack(fill="x", pady=12, ipady=16)
             return
         self.empty.pack_forget()
-        self.summary.configure(text=f"登録 {data['blocks']}回・{data['count']}行（新しい順）")
+        where = (f"・端末ID {terminal} だけ（全部の端末なら {data['all_blocks']}回）" if terminal else "")
+        self.summary.configure(text=f"登録 {data['blocks']}回・{data['count']}行（新しい順）{where}",
+                               style="CardWarn.TLabel" if terminal else "CardMuted.TLabel")
         self.table.set_columns(sheet_columns(data["header"]))
         tags = [("parent",) if r["parent"] else (("odd",) if r["block"] % 2 else ()) for r in data["rows"]]
         self.table.set_rows([r["values"] for r in data["rows"]], tags)
         self.table.pack(fill="both", expand=True, pady=(10, 0))
 
     def export(self) -> None:
-        no = self.shown_no
-        ok, result = self.window.do("ロット履歴をCSVに保存", lambda: actions.export("lot", no), input={"no": no})
+        no, terminal = self.shown_no, self.terminal
+        ok, result = self.window.do("ロット履歴をCSVに保存", lambda: actions.export("lot", no, terminal),
+                                    input={"no": no, "terminal": terminal})
         if ok:
             path, rows = result
             self.window.say(f"CSVに保存しました（{rows}行）: {path}")
             messagebox.showinfo(self.title, f"CSVに保存しました（{rows}行）\n{path}", parent=self.window.root)
 
     def print(self) -> None:
-        no = self.shown_no
-        ok, path = self.window.do(f"ロット履歴を印刷（{no}）", lambda: actions.print_lot(no), input={"no": no})
+        no, terminal = self.shown_no, self.terminal
+        ok, path = self.window.do(f"ロット履歴を印刷（{no}）", lambda: actions.print_lot(no, terminal),
+                                  input={"no": no, "terminal": terminal})
         if ok:
             self.window.say(f"印刷の窓を開きました: {path}")
 

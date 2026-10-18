@@ -48,6 +48,7 @@ class RowsTab:
         self.conf = KINDS[kind]
         self.name = self.title = self.conf["title"]
         self.data: Optional[dict] = None
+        self.terminal = ""        # 描いたときの端末IDの絞り込み
         self.frame = ttk.Frame(window.notebook, padding=12)
 
         if self.conf["intro"]:
@@ -88,18 +89,27 @@ class RowsTab:
 
     # -- 状態 ------------------------------------------------------------
     def refresh(self, view: actions.StateView) -> None:
-        found = actions.rows_view(self.kind)
+        terminal = self.terminal = self.window.terminal
+        found = actions.rows_view(self.kind, terminal)
         self.data = found.to_json() if found is not None else None
         count = len(self.data["rows"]) if self.data else 0
         self.window.set_tab_title(self, f"{self.title} ({count})" if self.data else self.title)
         has = bool(self.data and count)
         for widget in (self.csv, self.sheet_button, self.print_button):
             widget.state(["!disabled"] if has else ["disabled"])
-        self.count.configure(text=f"{count}件" if self.data else "")
+        where = f"（端末ID {terminal}）" if terminal else ""
+        self.count.configure(text=f"{count}件{where}" if self.data else "",
+                             style="CardWarn.TLabel" if terminal else "CardMuted.TLabel")
         if not has:
             self.split.pack_forget()
-            text = ("まだ取り込んでいません。「取込」で期間を選んでください。" if not self.data
-                    else self.conf["none"].format(span=view.span_label or "この期間"))
+            if not self.data:
+                text = "まだ取り込んでいません。「取込」で期間を選んでください。"
+            elif terminal:
+                every = len(actions.rows_view(self.kind).rows)
+                text = (f"{view.span_label}の端末ID {terminal} には{self.title}の行がありません"
+                        f"（全部の端末なら {every}件）。上の「端末ID」で替えられます。")
+            else:
+                text = self.conf["none"].format(span=view.span_label or "この期間")
             self.empty.configure(text=text)
             self.empty.pack(fill="x", pady=12, ipady=16)
             return
@@ -144,12 +154,14 @@ class RowsTab:
                 return
         self.table.select(-1)
         self.detail.show(None)
-        self.detail.warn(f"{value} は{self.title}にありません。ロット履歴で探せます。")
+        where = f"の端末ID {self.terminal} の行" if self.terminal else ""
+        self.detail.warn(f"{value} は{self.title}{where}にありません。ロット履歴で探せます。")
 
     # -- 保存 ------------------------------------------------------------
     def export(self) -> None:
-        ok, result = self.window.do(self.conf["export"], lambda: actions.export(self.kind),
-                                    input={"kind": self.kind})
+        terminal = self.terminal
+        ok, result = self.window.do(self.conf["export"], lambda: actions.export(self.kind, terminal=terminal),
+                                    input={"kind": self.kind, "terminal": terminal})
         if ok:
             path, rows = result
             self.window.say(f"CSVに保存しました（{rows}行）: {path}")
@@ -163,8 +175,9 @@ class RowsTab:
 
     def print(self, mode: str, index: int = -1) -> None:
         label = f"{self.title}を印刷（{actions.PRINT_MODES.get(mode, mode)}）"
-        ok, path = self.window.do(label, lambda: actions.print_rows(self.kind, mode, index),
-                                  input={"mode": mode, "index": index})
+        terminal = self.terminal
+        ok, path = self.window.do(label, lambda: actions.print_rows(self.kind, mode, index, terminal),
+                                  input={"mode": mode, "index": index, "terminal": terminal})
         if ok:
             self.window.say(f"印刷の窓を開きました: {path}")
 
@@ -177,7 +190,8 @@ class RowsTab:
         if not self.data:
             return
         top = tk.Toplevel(self.window.root)
-        top.title(f"{self.title}（格納シートと同じ表・{len(self.data['rows'])}件）")
+        where = f"・端末ID {self.terminal}" if self.terminal else ""
+        top.title(f"{self.title}（格納シートと同じ表・{len(self.data['rows'])}件{where}）")
         top.geometry("1200x520")
         table = Table(top, height=20)
         table.set_columns(sheet_columns(self.data["header"]))

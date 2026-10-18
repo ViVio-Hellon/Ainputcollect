@@ -9,21 +9,23 @@ import threading
 from typing import Optional
 
 from app import config
-from app.services import cancels, collect, lot_history
+from app.services import cancels, collect, lot_history, terminals
 
 _lock = threading.Lock()
 _result: Optional[collect.CollectResult] = None
 _cancels: Optional[cancels.CancelList] = None
 _reasoned: Optional[cancels.CancelList] = None
+_terminals: list = []
 
 
 def set_result(result: collect.CollectResult) -> None:
-    global _result, _cancels, _reasoned
+    global _result, _cancels, _reasoned, _terminals
     settings = config.load()
     built = cancels.extract(result, settings.cancel_text)
     reasoned = cancels.extract_reasoned(result, settings.register_text, built)
+    by_terminal = terminals.summarize(result, settings.cancel_text, settings.register_text)
     with _lock:
-        _result, _cancels, _reasoned = result, built, reasoned
+        _result, _cancels, _reasoned, _terminals = result, built, reasoned, by_terminal
 
 
 def current() -> Optional[collect.CollectResult]:
@@ -42,6 +44,12 @@ def reasoned_list() -> Optional[cancels.CancelList]:
         return _reasoned
 
 
+def terminal_summary() -> list:
+    """端末IDごとの件数（取り込む前は空）。"""
+    with _lock:
+        return list(_terminals)
+
+
 def lot(keyword: object) -> lot_history.LotHistory:
     result = current()
     if result is None:
@@ -51,6 +59,6 @@ def lot(keyword: object) -> lot_history.LotHistory:
 
 def clear() -> None:
     """試験用。"""
-    global _result, _cancels, _reasoned
+    global _result, _cancels, _reasoned, _terminals
     with _lock:
-        _result, _cancels, _reasoned = None, None, None
+        _result, _cancels, _reasoned, _terminals = None, None, None, []

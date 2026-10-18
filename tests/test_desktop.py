@@ -207,6 +207,35 @@ class 窓(unittest.TestCase):
         self.assertEqual(tab.filters()["start"], "2026-10-01")
         self.assertTrue(self.pump(lambda: not tab.loading))
 
+    def test_d_端末IDで分ける(self):
+        self.import_month()
+        w = self.w
+        tab = w.tab_terminals
+        self.assertEqual(self.tab_text(tab), "端末ごと (2)")
+        self.assertEqual([t.terminal for t in tab.items], ["ID", "（空白）"])
+        self.assertEqual(tab.table.row_count(), 3)                  # 2台 ＋ 合計
+        self.assertEqual(w.filter_strip.winfo_manager(), "pack")      # 取り込んだら絞り込みの帯が出る
+        try:
+            tab.table.select(0)
+            tab.pick()                                              # 「この端末で絞り込む」
+            self.assertEqual(w.terminal, "ID")
+            self.assertTrue(w.terminal_box.get().startswith("ID"))
+            self.assertEqual(self.tab_text(w.tab_cancels), "キャンセル一覧 (1)")
+            self.assertIn("端末ID ID", w.tab_cancels.count.cget("text"))
+            self.assertEqual(self.tab_text(w.tab_reasoned), "理由付き登録 (0)")
+            self.assertIn("全部の端末なら 0件", w.tab_reasoned.empty.cget("text"))
+            w.tab_lot.search("C000003")                             # 端末ID 空白のロット
+            self.assertIn("端末ID ID では見つかりません", w.tab_lot.empty.cget("text"))
+            w.tab_lot.search("A000001")
+            self.assertIn("端末ID ID だけ", w.tab_lot.summary.cget("text"))
+            self.import_month()                                     # 取り込み直しても絞り込みは残る
+            self.assertEqual(w.terminal, "ID")
+            tab.pick(len(tab.items))                                # 合計の行 = 全部の端末
+            self.assertEqual(w.terminal, "")
+            self.assertEqual(self.tab_text(w.tab_cancels), "キャンセル一覧 (2)")
+        finally:
+            w.set_terminal("")
+
     def test_8_取込中に閉じようとしたら確かめる(self):
         with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):
             with mock.patch.object(messagebox, "askyesno", lambda *a, **kw: False):

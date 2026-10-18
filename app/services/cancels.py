@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.models import columns as C
-from app.services import detail, formats, headers
+from app.services import detail, formats, headers, terminals
 from app.services.collect import CollectResult
 
 STORE_COLUMNS = list(range(C.STORE_FIRST, C.STORE_LAST + 1))   # 107列
@@ -46,6 +46,8 @@ class CancelRow:
     detail: list[dict] = field(default_factory=list)
     #: 理由付き登録だけ: 同じロットの直前のキャンセル（"2026/10/01 02:31:53"。無ければ空）
     after_cancel: str = ""
+    #: 端末ID（CZ列。空白なら「（空白）」）
+    terminal: str = ""
 
     @property
     def at(self) -> str:
@@ -64,7 +66,7 @@ class CancelRow:
                 "row": self.row_no, "lot": self.lot, "values": self.values,
                 "date": self.date, "time": self.time,
                 "reason": self.values[STORE_COLUMNS.index(C.COL_REASON)],
-                "after_cancel": self.after_cancel,
+                "after_cancel": self.after_cancel, "terminal": self.terminal,
                 "detail": self.detail}
 
 
@@ -80,6 +82,15 @@ class CancelList:
             if row.lot and row.lot not in seen:
                 seen.append(row.lot)
         return seen
+
+    def terminals(self) -> list[str]:
+        return sorted({r.terminal for r in self.rows}, key=lambda t: (t == terminals.BLANK, t))
+
+    def only(self, terminal: str) -> "CancelList":
+        """その端末IDの行だけ（`""` なら全部）。行の index は元のまま。"""
+        if not terminal:
+            return self
+        return CancelList(header=self.header, rows=[r for r in self.rows if r.terminal == terminal])
 
     def to_json(self) -> dict:
         return {"header": self.header.to_json(), "rows": [r.to_json() for r in self.rows],
@@ -130,7 +141,8 @@ def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = No
                 index=len(rows), sheet_name=day.sheet_name, file_name=day.file_name,
                 row_no=row_no, lot=formats.raw_text(value_of(C.COL_LOT)),
                 values=[cell_text(col, value_of(col)) for col in STORE_COLUMNS],
-                detail=_relabel(detail.build(value_of), relabel)))
+                detail=_relabel(detail.build(value_of), relabel),
+                terminal=terminals.key_of(value_of(C.COL_TERMINAL))))
     return CancelList(header=header, rows=rows)
 
 

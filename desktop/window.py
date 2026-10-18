@@ -1,4 +1,4 @@
-"""窓の骨組み ── 上の帯（取り込んである月）・タブ・知らせ・操作の包み"""
+"""窓の骨組み ── 上の帯（取り込んである期間）・端末IDの絞り込み・タブ・知らせ・操作の包み"""
 from __future__ import annotations
 
 import tkinter as tk
@@ -16,7 +16,11 @@ log = get_logger("desktop")
 
 
 class MainWindow:
-    """窓1つ。タブは取込・キャンセル一覧・理由付き登録・ロット履歴・設定・ログ。"""
+    """窓1つ。タブは取込・端末ごと・キャンセル一覧・理由付き登録・ロット履歴・設定・ログ。
+
+    端末IDの絞り込み（`terminal`。"" は全部の端末）は窓に1つ。キャンセル一覧・理由付き登録・
+    ロット履歴が同じ値で絞る。
+    """
 
     def __init__(self, root: tk.Tk, fonts: theme.Fonts, *, on_close: Callable[[str], None]) -> None:
         self.root = root
@@ -24,6 +28,8 @@ class MainWindow:
         self._on_close = on_close
         self.background = Background(root)
         self.view: Optional[actions.StateView] = None
+        self.terminal = ""                 # 端末IDの絞り込み（"" は全部の端末）
+        self._terminal_keys: list[str] = [""]
         root.title(self.title())
         root.minsize(960, 640)
         root.report_callback_exception = self._callback_error
@@ -34,6 +40,7 @@ class MainWindow:
         self.stale_text = ttk.Label(self.stale, text="", style="Warn.TLabel")
         self.stale_text.pack(side="left", fill="x", expand=True)
         ttk.Button(self.stale, text="取り込み直す", command=self.recollect).pack(side="right", padx=8)
+        self._build_filter()
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True, padx=12, pady=(8, 4))
@@ -42,13 +49,15 @@ class MainWindow:
         from .tab_lot import LotTab
         from .tab_rows import RowsTab
         from .tab_settings import SettingsTab
+        from .tab_terminals import TerminalsTab
         self.tab_import = ImportTab(self)
+        self.tab_terminals = TerminalsTab(self)
         self.tab_cancels = RowsTab(self, "cancels")
         self.tab_reasoned = RowsTab(self, "reasoned")
         self.tab_lot = LotTab(self)
         self.tab_settings = SettingsTab(self)
         self.tab_logs = LogsTab(self)
-        self.tabs = [self.tab_import, self.tab_cancels, self.tab_reasoned, self.tab_lot,
+        self.tabs = [self.tab_import, self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_lot,
                      self.tab_settings, self.tab_logs]
         for tab in self.tabs:
             self.notebook.add(tab.frame, text=tab.title)
@@ -71,6 +80,51 @@ class MainWindow:
         self.chips = ttk.Frame(bar, style="Bar.TFrame")
         self.chips.pack(side="left", fill="x", expand=True)
         ttk.Button(bar, text="終了", command=self.ask_close).pack(side="right")
+
+    def _build_filter(self) -> None:
+        """端末IDの絞り込み（取り込んだあとだけ出す）。"""
+        strip = self.filter_strip = ttk.Frame(self.root, style="Card.TFrame", padding=(12, 6))
+        ttk.Label(strip, text="端末ID", style="Card.TLabel", font=self.fonts.bold).pack(side="left")
+        self.terminal_box = ttk.Combobox(strip, state="readonly", width=46, font=self.fonts.mono_font)
+        self.terminal_box.pack(side="left", padx=8)
+        self.terminal_box.bind("<<ComboboxSelected>>",
+                               lambda e: self.set_terminal(self._terminal_keys[max(0, self.terminal_box.current())]))
+        self.terminal_clear = ttk.Button(strip, text="全部の端末に戻す", command=lambda: self.set_terminal(""))
+        self.terminal_clear.pack(side="left")
+        self.terminal_note = ttk.Label(strip, text="", style="CardMuted.TLabel")
+        self.terminal_note.pack(side="left", padx=12)
+
+    def _paint_filter(self) -> None:
+        view = self.view
+        if not view or not view.loaded:
+            self.filter_strip.pack_forget()
+            return
+        keys = [""] + [t.terminal for t in view.terminals]
+        if self.terminal not in keys:
+            self.terminal = ""
+        self._terminal_keys = keys
+        values = ["全部の端末"] + [f"{t.terminal:<6} ﾄｳﾛｸ {t.registrations}・ｷｬﾝｾﾙ {t.cancels}・理由付き {t.reasoned}"
+                                   for t in view.terminals]
+        self.terminal_box.configure(values=values)
+        self.terminal_box.current(keys.index(self.terminal))
+        self.terminal_clear.state(["!disabled"] if self.terminal else ["disabled"])
+        self.terminal_note.configure(
+            text=(f"キャンセル一覧・理由付き登録・ロット履歴を、端末ID {self.terminal} の行だけにしています"
+                  if self.terminal else "選ぶと、キャンセル一覧・理由付き登録・ロット履歴をその端末IDの行だけにします"),
+            style="CardWarn.TLabel" if self.terminal else "CardMuted.TLabel")
+        self.filter_strip.pack(fill="x", padx=12, pady=(8, 0), before=self.notebook)
+
+    def set_terminal(self, terminal: str) -> None:
+        """端末IDで絞る（"" で全部の端末）。絞る一覧を描き直す。"""
+        if terminal == self.terminal and self.view is not None:
+            self._paint_filter()
+            return
+        self.terminal = terminal
+        ops.remember(f"端末ID: {terminal or '全部'}")
+        self._paint_filter()
+        for tab in (self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_lot):
+            tab.refresh(self.view)
+        self.say(f"端末ID {terminal} の行だけにしました" if terminal else "全部の端末に戻しました")
 
     def current_screen(self) -> str:
         try:
@@ -115,6 +169,7 @@ class MainWindow:
             self.stale.pack_forget()
         if self.view.settings.load_error:
             self.say(f"【注意】{self.view.settings.load_error}")
+        self._paint_filter()
         for tab in self.tabs:
             if hasattr(tab, "refresh"):
                 tab.refresh(self.view)

@@ -11,6 +11,7 @@
 | いまの状態 | `state_view` | GET /api/state |
 | 取込を始める | `start_import` | POST /api/month/load（VER2.2.0 から期間） |
 | カレンダーの印 | `file_dates` | （VER2.2.0 で追加） |
+| 端末IDごと | `terminal_view`・`export_by_terminal`・`print_terminals`（一覧・履歴・CSV・印刷は `terminal=` で絞る） | （VER2.3.0 で追加） |
 | キャンセル一覧・理由付き登録 | `rows_view` | GET /api/cancels・/api/reasoned |
 | ロット履歴 | `lot` | GET /api/lot |
 | CSV に保存 | `export` | POST /api/export |
@@ -32,7 +33,7 @@ from typing import Optional
 from app import config
 from app.repositories import csv_store, source_files
 from app.models import columns as C
-from app.services import cancels, collect, lot_history, places, printing, state
+from app.services import cancels, collect, lot_history, places, printing, state, terminals
 from app_core import app_config, event_log, jobs, user_settings
 from app_core import event_rules as rule
 from app_core.logging_utils import get_logger
@@ -122,6 +123,7 @@ class StateView:
     reasoned_count: int = 0
     days: list = None          # list[DayRow]
     changed: list = None       # 取り込んだあとで変わった元ファイル
+    terminals: list = None     # list[terminals.TerminalSummary]（端末IDごとの件数）
 
     @property
     def chips(self) -> list[str]:
@@ -138,7 +140,7 @@ def state_view() -> StateView:
     settings = config.load()
     result = state.current()
     if result is None:
-        return StateView(loaded=False, settings=settings, days=[], changed=[])
+        return StateView(loaded=False, settings=settings, days=[], changed=[], terminals=[])
     first, last = result.period
     found, reasoned = state.cancel_list(), state.reasoned_list()
     days = []
@@ -155,44 +157,87 @@ def state_view() -> StateView:
         loaded_at=datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
         cancel_count=len(found.rows) if found else 0,
         reasoned_count=len(reasoned.rows) if reasoned else 0,
-        days=days, changed=collect.changed_files(result, settings))
+        days=days, changed=collect.changed_files(result, settings), terminals=state.terminal_summary())
 
 
 # ------------------------------------------------------------------
 # キャンセル一覧・理由付き登録・ロット履歴
 # ------------------------------------------------------------------
-def rows_view(kind: str) -> Optional[cancels.CancelList]:
-    """"cancels"（キャンセル一覧）か "reasoned"（理由付き登録）。取り込む前は None。"""
+KIND_NAMES = {"cancels": "キャンセル一覧", "reasoned": "理由付き登録"}
+
+
+def rows_view(kind: str, terminal: str = "") -> Optional[cancels.CancelList]:
+    """"cancels"（キャンセル一覧）か "reasoned"（理由付き登録）。取り込む前は None。
+
+    `terminal` を渡すと、その端末IDの行だけにする（"" は全部の端末）。
+    """
     if kind == "cancels":
-        return state.cancel_list()
-    if kind == "reasoned":
-        return state.reasoned_list()
-    raise ValueError(kind)
+        found = state.cancel_list()
+    elif kind == "reasoned":
+        found = state.reasoned_list()
+    else:
+        raise ValueError(kind)
+    return found.only(terminal) if found is not None else None
 
 
-def lot(keyword: object) -> lot_history.LotHistory:
+def lot(keyword: object, terminal: str = "") -> lot_history.LotHistory:
+    """ロット履歴。`terminal` を渡すと、その端末IDで登録・キャンセルしたもの（と続き行）だけ。"""
     try:
-        return state.lot(keyword)
+        return state.lot(keyword).only(terminal)
     except lot_history.LotError as exc:
         raise Refused(str(exc), code=exc.code, field="no") from exc
 
 
-def export(kind: str, no: str = "") -> tuple[Path, int]:
+def terminal_view() -> list:
+    """端末IDごとの件数（list[terminals.TerminalSummary]）。取り込む前は空。"""
+    return state.terminal_summary()
+
+
+def _terminal_part(terminal: str) -> str:
+    """ファイル名に付ける端末ID（_端末ID-HH）。全部なら付けない。"""
+    return f"_端末ID-{terminal}" if terminal else ""
+
+
+def export_by_terminal(kind: str) -> list[tuple[str, Path, int]]:
+    """キャンセル一覧・理由付き登録を、**端末IDごとに別の CSV** に分けて保存する。
+
+    [(端末ID, 書いた場所, 行数)] を返す。行の無い端末のファイルは作らない。
+    """
+    if state.current() is None:
+        raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
+    if kind not in KIND_NAMES:
+        raise Refused("保存するものを選んでください。", code="kind")
+    found = rows_view(kind)
+    if not found.rows:
+        raise Refused(f"{KIND_NAMES[kind]}は0件です。分けて保存するものがありません。", code="empty")
+    written = []
+    for terminal in found.terminals():
+        path, rows = export(kind, terminal=terminal)
+        written.append((terminal, path, rows))
+    return written
+
+
+def export(kind: str, no: str = "", terminal: str = "") -> tuple[Path, int]:
     """CSV に保存（ダウンロードではなく、保存先のフォルダーへ書く）。書いた場所と行数を返す。"""
     result = state.current()
     if result is None:
         raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     settings = config.load()
     if kind in ("cancels", "reasoned"):
-        found = rows_view(kind)
+        found = rows_view(kind, terminal)
         header = found.header.to_json()
         rows = [r.values for r in found.rows]
-        base = f"{'キャンセル一覧' if kind == 'cancels' else '理由付き登録'}_{result.span.key}"
+        base = f"{KIND_NAMES[kind]}_{result.span.key}{_terminal_part(terminal)}"
     elif kind == "lot":
-        history = lot(no)
+        history = lot(no, terminal)
         header = history.header.to_json()
         rows = [r["values"] for r in history.table()]
-        base = f"ロット履歴_{history.keyword}_{result.span.key}"
+        base = f"ロット履歴_{history.keyword}_{result.span.key}{_terminal_part(terminal)}"
+    elif kind == "terminals":
+        header = {"top": [{"text": f"端末IDごと {result.span.label}", "span": len(TERMINAL_HEADERS)}],
+                  "names": TERMINAL_HEADERS}
+        rows = [_terminal_line(t) for t in terminal_view()]
+        base = f"端末IDごと_{result.span.key}"
     else:
         raise Refused("保存するものを選んでください。", code="kind")
     try:
@@ -201,6 +246,14 @@ def export(kind: str, no: str = "") -> tuple[Path, int]:
         raise Refused(str(exc), code="export_failed") from exc
     log.info("CSV に保存しました: %s（%d行）", path, len(rows))
     return path, len(rows)
+
+
+TERMINAL_HEADERS = ["端末ID", "ﾄｳﾛｸ", "続き行", "ｷｬﾝｾﾙ", "理由付き登録", "日数", "最初の記録", "最後の記録"]
+
+
+def _terminal_line(t) -> list[str]:
+    return [t.terminal, str(t.registrations), str(t.continuations), str(t.cancels), str(t.reasoned),
+            str(t.days), t.first_at, t.last_at]
 
 
 def open_folder(which: str) -> Path:
@@ -414,16 +467,19 @@ def _write_print(base: str, text: str) -> Path:
     return path
 
 
-def print_rows(kind: str, mode: str, index: int = -1) -> Path:
-    """キャンセル一覧・理由付き登録を印刷する。`mode` は PRINT_MODES のどれか。"""
+def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Path:
+    """キャンセル一覧・理由付き登録を印刷する。`mode` は PRINT_MODES のどれか。
+
+    `terminal` を渡すと、その端末IDの行だけ（`index` もその中での位置）。
+    """
     result = state.current()
-    found = rows_view(kind) if result is not None else None
+    found = rows_view(kind, terminal) if result is not None else None
     if found is None:
         raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     if mode not in PRINT_MODES:
         raise Refused("印刷するものを選んでください。", code="mode")
     name = "キャンセル一覧" if kind == "cancels" else "理由付き登録"
-    month = result.span.label
+    month = result.span.label + (f"・{terminals.label(terminal)}" if terminal else "")
     data = found.to_json()
     rows = data["rows"]
     if not rows:
@@ -449,7 +505,7 @@ def print_rows(kind: str, mode: str, index: int = -1) -> Path:
                 line.append(r["after_cancel"] or "—")
             lines.append(line)
         body = printing.table(headers, lines, nowrap={0, 1, 2})
-        return _write_print(f"{name}_{result.span.key}_一覧",
+        return _write_print(f"{name}_{result.span.key}{_terminal_part(terminal)}_一覧",
                             printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body, landscape=False))
     if mode in ("detail_one", "detail_all"):
         if mode == "detail_one":
@@ -459,23 +515,23 @@ def print_rows(kind: str, mode: str, index: int = -1) -> Path:
         else:
             picked = rows
         body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}") for i, r in enumerate(picked))
-        base = f"{name}_{result.span.key}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
+        base = f"{name}_{result.span.key}{_terminal_part(terminal)}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
         return _write_print(base, printing.page(title, f"{len(picked)}件（{PRINT_MODES[mode]}）", body,
                                                 landscape=False))
     keep = [cancels.STORE_COLUMNS.index(c) for c in (C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     body = printing.split_table(data["header"], [r["values"] for r in rows], keep=keep)
-    return _write_print(f"{name}_{result.span.key}_表",
+    return _write_print(f"{name}_{result.span.key}{_terminal_part(terminal)}_表",
                         printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body))
 
 
-def print_lot(keyword: object) -> Path:
+def print_lot(keyword: object, terminal: str = "") -> Path:
     """ロット履歴（摘出シート）を、全部の列を区切って印刷する。"""
-    history = lot(keyword)
+    history = lot(keyword, terminal)
     data = history.to_json()
     if not data["count"]:
         raise Refused(f"{data['keyword']} は見つかりません。先に「探す」で確かめてください。", code="empty")
     result = state.current()
-    month = result.span.label if result else ""
+    month = (result.span.label if result else "") + (f"・{terminals.label(terminal)}" if terminal else "")
     cols = lot_history.HISTORY_COLUMNS
     keep = [cols.index(c) for c in (1, C.COL_KUBUN, C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     classes, last = [], 0
@@ -485,9 +541,24 @@ def print_lot(keyword: object) -> Path:
         last = r["block"]
     body = printing.split_table(data["header"], [r["values"] for r in data["rows"]], keep=keep,
                                 row_classes=classes)
-    return _write_print(f"ロット履歴_{data['keyword']}",
+    return _write_print(f"ロット履歴_{data['keyword']}{_terminal_part(terminal)}",
                         printing.page(f"ロット履歴　{data['keyword']}",
                                       f"{month}　登録 {data['blocks']}回・{data['count']}行（新しい順。太字は登録の行）", body))
+
+
+def print_terminals() -> Path:
+    """端末IDごとの件数を印刷する（A4 縦）。"""
+    result = state.current()
+    if result is None:
+        raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
+    items = terminal_view()
+    lines = [_terminal_line(t) for t in items]
+    totals = [sum(int(line[i]) for line in lines) for i in range(1, 5)]
+    lines.append(["合計", *[str(n) for n in totals], "", "", ""])
+    body = printing.table(TERMINAL_HEADERS, lines, numeric={1, 2, 3, 4, 5}, nowrap={0, 6, 7},
+                          row_classes=[""] * len(items) + ["parent"])
+    return _write_print(f"端末IDごと_{result.span.key}",
+                        printing.page(f"端末IDごと　{result.span.label}", f"{len(items)}台", body, landscape=False))
 
 
 def print_sheet(event_id: str) -> Path:
