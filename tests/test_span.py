@@ -128,7 +128,7 @@ class 操作(unittest.TestCase):
         self.assertEqual(view.files, 2)
         path, rows = actions.export("cancels")
         self.assertEqual(path.name.split("_")[1], "20240702-20240703")
-        self.assertEqual(rows, 2)
+        self.assertEqual(rows, 3)            # キャンセル2回。A000001 は2梱包目の行（ロットNO 空欄）も入る
 
     def test_断りはどの欄かを返す(self):
         with self.assertRaises(ops.Refused) as ctx:

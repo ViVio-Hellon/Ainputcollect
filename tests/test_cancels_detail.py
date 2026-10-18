@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from app.services import cancels, collect, detail
+from tests import _xlsx_factory as F
 from tests._month import make_month, make_real_pattern
 from tests.test_collect import settings_for
 
@@ -16,10 +17,18 @@ class キャンセル一覧(unittest.TestCase):
         cls.result = collect.run("202407", settings=cls.settings)
         cls.list = cancels.extract(cls.result, cls.settings.cancel_text)
 
-    def test_区分がｷｬﾝｾﾙの行だけを日次ファイルの順に集める(self):
-        self.assertEqual([r.lot for r in self.list.rows], ["A000001", "C000003"])
+    def test_区分がｷｬﾝｾﾙの行と_その下のロットNO空欄の行を日次ファイルの順に集める(self):
+        self.assertEqual([(r.lot, r.pack, r.packs) for r in self.list.rows],
+                         [("A000001", 1, 2), ("A000001", 2, 2), ("C000003", 1, 1)])
         self.assertEqual([(r.sheet_name, r.row_no) for r in self.list.rows],
-                         [("0240702_0000350", 6), ("0240702_0000350", 10)])
+                         [("0240702_0000350", 6), ("0240702_0000350", 7), ("0240702_0000350", 10)])
+        self.assertEqual(self.list.events, 2)
+
+    def test_空欄のロットNOは上の行のもので埋め_日時と端末IDも上の行(self):
+        row = self.list.rows[1]
+        self.assertEqual(row.values[1], "A000001")
+        self.assertEqual((row.date, row.time, row.terminal), ("2024/07/02", "00:03:50", "ID"))
+        self.assertEqual(row.to_json()["pack_label"], "2/2")
 
     def test_B列からDD列までの107列(self):
         row = self.list.rows[0]
@@ -40,6 +49,48 @@ class キャンセル一覧(unittest.TestCase):
 
     def test_コンボの一覧は空と重なりを除く(self):
         self.assertEqual(self.list.lots(), ["A000001", "C000003"])
+
+
+class ロットNOが空欄の行(unittest.TestCase):
+    """空欄の行は上の行と同じロット。2行空欄なら上の上（いちばん近い、空欄でない行）。"""
+
+    def extract(self, rows):
+        folder = Path(tempfile.mkdtemp())
+        F.write_day(folder, "20240702", rows)
+        settings = settings_for(folder)
+        return cancels.extract(collect.run("202407", settings=settings), settings.cancel_text)
+
+    def test_2行空欄なら上の上のロットのキャンセル(self):
+        found = self.extract([
+            F.record(1, lot="B000001", date="0240702", time="0010000", CZ="HH"),
+            F.continuation(2),
+            F.record(3, kubun="ｷｬﾝｾﾙ", lot="A000001", date="0240702", time="0020000", CZ="ID"),
+            F.continuation(4),
+            F.continuation(5),
+            F.record(6, lot="A000001", date="0240702", time="0030000", CZ="ID"),
+            F.continuation(7),
+        ])
+        self.assertEqual([(r.row_no, r.lot, r.to_json()["pack_label"]) for r in found.rows],
+                         [(8, "A000001", "1/3"), (9, "A000001", "2/3"), (10, "A000001", "3/3")])
+        self.assertEqual({r.values[1] for r in found.rows}, {"A000001"})
+        self.assertEqual({r.terminal for r in found.rows}, {"ID"})
+        self.assertEqual(found.lots(), ["A000001"])
+
+    def test_空欄は空白7文字でなくても同じ(self):
+        found = self.extract([
+            F.record(1, kubun="ｷｬﾝｾﾙ", lot="A000001", date="0240702", time="0020000"),
+            F.continuation(2, C=""),
+            F.continuation(3, C="   "),
+        ])
+        self.assertEqual([r.lot for r in found.rows], ["A000001"] * 3)
+
+    def test_ロットが変われば続かない(self):
+        found = self.extract([
+            F.record(1, kubun="ｷｬﾝｾﾙ", lot="A000001", date="0240702", time="0020000"),
+            F.record(2, lot="B000002", date="0240702", time="0030000"),
+            F.continuation(3),
+        ])
+        self.assertEqual([(r.lot, r.packs) for r in found.rows], [("A000001", 1)])
 
 
 class 詳細30項目(unittest.TestCase):

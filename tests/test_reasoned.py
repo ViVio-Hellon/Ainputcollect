@@ -42,20 +42,22 @@ class 抜き出し(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         F.write_day(folder, "20240702", [
             F.record(1, lot="N615A52", date="0240702", time="0000350", DB="ｺﾝﾎﾟｳｶ        "),
-            F.continuation(2, DB="ｺﾝﾎﾟｳｶ        "),                   # 続き行は登録ではない
+            F.continuation(2, DB="ｺﾝﾎﾟｳｶ        "),                   # ロットNO 空欄 = 上の行と同じロットの2梱包目
             F.record(3, lot="N615B51", date="0240702", time="0000805", DB="              "),  # 空白だけ
             F.record(4, kubun="ｷｬﾝｾﾙ", lot="N615A52", date="0240702", time="0010000", DB="ｺﾝﾎﾟｳｶ"),  # あと
         ])
         F.write_day(folder, "20240703", [F.x_row()])               # データなしの日の X 行
         result = collect.run("202407", settings=settings_for(folder))
         reasoned = cancels.extract_reasoned(result, "ﾄｳﾛｸ", cancels.extract(result, "ｷｬﾝｾﾙ"))
-        self.assertEqual([r.lot for r in reasoned.rows], ["N615A52"])
+        self.assertEqual([(r.lot, r.pack, r.packs) for r in reasoned.rows], [("N615A52", 1, 2), ("N615A52", 2, 2)])
+        self.assertEqual(reasoned.events, 1)
         self.assertEqual(reasoned.rows[0].after_cancel, "", "あとのキャンセルは直前ではない")
 
     def test_キャンセル一覧は今までどおり(self):
         folder = make_month(Path(tempfile.mkdtemp()))
         result = collect.run("202407", settings=settings_for(folder))
-        self.assertEqual(len(cancels.extract(result, "ｷｬﾝｾﾙ").rows), 2)
+        found = cancels.extract(result, "ｷｬﾝｾﾙ")
+        self.assertEqual((found.events, len(found.rows)), (2, 3))    # A000001 は2梱包
         self.assertEqual(cancels.extract_reasoned(result).rows, [])
 
 

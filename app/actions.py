@@ -77,8 +77,8 @@ def start_import(start: object, end: object = None) -> jobs.Job:
         found = state.cancel_list()
         reasoned = state.reasoned_list()
         return _Outcome(True, f"{result.files}ファイルを取り込みました。"
-                              f"キャンセル {len(found.rows) if found else 0}件・"
-                              f"理由付き登録 {len(reasoned.rows) if reasoned else 0}件")
+                              f"キャンセル {found.events if found else 0}件・"
+                              f"理由付き登録 {reasoned.events if reasoned else 0}件")
 
     try:
         return jobs.get_registry().start("collect", f"{span.label}の取込", work)
@@ -155,8 +155,8 @@ def state_view() -> StateView:
         loaded=True, settings=settings, span=result.span, span_label=result.span.label, files=result.files,
         period=(first, last),
         loaded_at=datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
-        cancel_count=len(found.rows) if found else 0,
-        reasoned_count=len(reasoned.rows) if reasoned else 0,
+        cancel_count=found.events if found else 0,
+        reasoned_count=reasoned.events if reasoned else 0,
         days=days, changed=collect.changed_files(result, settings), terminals=state.terminal_summary())
 
 
@@ -484,6 +484,7 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
     rows = data["rows"]
     if not rows:
         raise Refused(f"{month}の{name}は0件です。", code="empty")
+    title_count = f"{found.events}件・{len(rows)}行"
 
     def field(row: dict, label: str) -> str:
         for group in row["detail"]:
@@ -494,19 +495,20 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
 
     title = f"{name}　{month}"
     if mode == "list":
-        headers = ["年月日", "時分秒", "ロットNO", "検査NO", "端末ID", "担当者", "理由"]
+        headers = ["年月日", "時分秒", "ロットNO", "梱包", "検査NO", "端末ID", "担当者", "理由"]
         if kind == "reasoned":
             headers.append("直前のキャンセル")
         lines = []
         for r in rows:
-            line = [r["date"], r["time"], r["lot"], field(r, "検番"), field(r, "端末ID"), field(r, "担当者"),
+            line = [r["date"], r["time"], r["lot"], r["pack_label"], field(r, "検番") or "〃", r["terminal"],
+                    field(r, "担当者"),
                     r["reason"] if kind == "reasoned" else field(r, "キャンセル理由")]
             if kind == "reasoned":
                 line.append(r["after_cancel"] or "—")
             lines.append(line)
-        body = printing.table(headers, lines, nowrap={0, 1, 2})
+        body = printing.table(headers, lines, nowrap={0, 1, 2, 3})
         return _write_print(f"{name}_{result.span.key}{_terminal_part(terminal)}_一覧",
-                            printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body, landscape=False))
+                            printing.page(title, f"{title_count}（{PRINT_MODES[mode]}）", body, landscape=False))
     if mode in ("detail_one", "detail_all"):
         if mode == "detail_one":
             if not (0 <= index < len(rows)):
@@ -514,14 +516,16 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
             picked = [rows[index]]
         else:
             picked = rows
-        body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}") for i, r in enumerate(picked))
+        body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}"
+                                                   + (f"（{r['pack_label']}梱包目）" if r["packs"] > 1 else ""))
+                       for i, r in enumerate(picked))
         base = f"{name}_{result.span.key}{_terminal_part(terminal)}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
-        return _write_print(base, printing.page(title, f"{len(picked)}件（{PRINT_MODES[mode]}）", body,
+        return _write_print(base, printing.page(title, f"{len(picked)}行（{PRINT_MODES[mode]}）", body,
                                                 landscape=False))
     keep = [cancels.STORE_COLUMNS.index(c) for c in (C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     body = printing.split_table(data["header"], [r["values"] for r in rows], keep=keep)
     return _write_print(f"{name}_{result.span.key}{_terminal_part(terminal)}_表",
-                        printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body))
+                        printing.page(title, f"{title_count}（{PRINT_MODES[mode]}）", body))
 
 
 def print_lot(keyword: object, terminal: str = "") -> Path:

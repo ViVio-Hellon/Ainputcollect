@@ -247,7 +247,7 @@ def summarize_day(day: DaySheet, cancel_text: str) -> None:
     for row in day.rows():
         kubun = day.value(row, C.COL_KUBUN)
         lot = day.value(row, C.COL_LOT)
-        if lot == C.CONTINUATION_LOT:
+        if C.is_blank_lot(lot):
             day.continuations += 1
         elif formats.raw_text(kubun) == "ﾄｳﾛｸ":
             day.registrations += 1

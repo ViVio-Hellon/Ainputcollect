@@ -80,7 +80,7 @@ class 端末IDで絞る(unittest.TestCase):
         self.assertEqual([(r.lot, r.index) for r in only.rows], [("B000002", 1)])   # 元の index のまま
         self.assertEqual(only.to_json()["rows"][0]["terminal"], "ID")
         self.assertEqual(len(actions.rows_view("reasoned", "HH").rows), 0)
-        self.assertEqual(len(actions.rows_view("reasoned", "ID").rows), 1)
+        self.assertEqual([r.pack for r in actions.rows_view("reasoned", "ID").rows], [1, 2])   # 2梱包目も ID
         self.assertEqual(len(actions.state_view().terminals), 3)
 
     def test_ロット履歴は登録ごとに絞る(self):

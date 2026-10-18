@@ -104,10 +104,10 @@ def cell_text(col: int, value) -> str:
 
 
 def continuation_rows(day: DaySheet, start_row: int) -> list[int]:
-    """VBA 空白行カウント: 次の行の C列が空白7文字のあいだ数える。"""
+    """VBA 空白行カウント: 次の行の C列が空欄のあいだ数える（空欄の行は上の行と同じロット）。"""
     rows = []
     row = start_row + 1
-    while day.value(row, C.COL_LOT) == C.CONTINUATION_LOT:
+    while row <= day.last_row and C.is_blank_lot(day.value(row, C.COL_LOT)):
         rows.append(row)
         row += 1
     return rows

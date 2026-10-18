@@ -40,7 +40,7 @@ def day_rows(day: DaySheet) -> Iterator[tuple[int, str, bool]]:
     current = ""
     for row in day.rows():
         lot = day.value(row, C.COL_LOT)
-        if lot == C.CONTINUATION_LOT:
+        if C.is_blank_lot(lot):
             if current:
                 yield row, current, True
             continue

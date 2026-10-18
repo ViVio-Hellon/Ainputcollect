@@ -35,6 +35,14 @@ EXTRACT_DELETED = range(5, 28)
 CONTINUATION_LOT = " " * 7
 
 
+def is_blank_lot(value) -> bool:
+    """ロットNO（C列）が空欄か。**空欄の行は上の行と同じロット**（2行空欄なら上の上。VER2.3.1 の現場の決まり）。
+
+    日次ファイルでは空白7文字だが、空のセル・空白の数が違うものも同じに扱う。
+    """
+    return value is None or str(value).strip() == ""
+
+
 def letter(col: int) -> str:
     """列番号 → 列記号（1 → A、109 → DE）。"""
     name = ""
