@@ -13,7 +13,7 @@ ViVio-Hellon/vba-daily-report-python-migration の `nippou/logic/event_log.py`
 
     起きたこと      … いつ・どの端末・どの画面・何をした（操作）・何と出た
     直接の原因      … 例外の種類と文・**コードのどこで**（ファイル:行）
-    そのときの状態  … 取り込んでいた月・版
+    そのときの状態  … 取り込んでいた期間・版
     それまでの経過  … 同じ窓で、その前に何をしていたか（操作の並び）
 
 1件ずつに**番号**を付ける（`E1016-1253-7KX`）。画面のエラーにも同じ番号を
@@ -379,7 +379,7 @@ def sheet(target: dict, steps: Sequence[dict], analysis: Optional[dict] = None) 
         ("かかった時間", f"{target['ms']}ミリ秒" if target.get("ms") not in ("", None) else ""),
     ]
     state = [
-        ("取り込んでいた月", target.get("month", "")),
+        ("取り込んでいた期間", target.get("month", "")),
         ("版", target.get("version", "")),
         ("要求の番号", target.get("request", "")),
     ]
@@ -411,7 +411,7 @@ def sheet(target: dict, steps: Sequence[dict], analysis: Optional[dict] = None) 
 # CSV（Excel で開く）
 # ------------------------------------------------------------------
 CSV_HEADER = ("番号", "日時", "種類", "端末", "画面", "操作", "応答", "何と出た", "例外",
-              "コードの場所", "取り込んでいた月", "版", "送った中身",
+              "コードの場所", "取り込んでいた期間", "版", "送った中身",
               *(f"なぜ{i}" for i in range(1, WHY_COUNT + 1)),
               "対策", "状態", "書いた人", "書いた日時")
 

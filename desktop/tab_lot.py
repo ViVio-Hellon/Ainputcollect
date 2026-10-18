@@ -38,7 +38,7 @@ class LotTab:
         self.print_button.state(["disabled"])
 
         self.empty = ttk.Label(self.frame, style="Info.TLabel", anchor="center", wraplength=900,
-                               text="ロットNOを入れて「探す」を押すと、取り込んだ月の全部の日から、登録・キャンセル・"
+                               text="ロットNOを入れて「探す」を押すと、取り込んだ期間の全部の日から、登録・キャンセル・"
                                     "2梱包目以降の行を新しい順に並べます。")
         self.empty.pack(fill="x", pady=12, ipady=16)
         self.table = Table(self.frame, height=20)
@@ -69,8 +69,8 @@ class LotTab:
         if not data["count"]:
             self.table.pack_forget()
             self.summary.configure(text="")
-            month = self.window.view.month_label if self.window.view and self.window.view.loaded else "取り込んだ月"
-            self.empty.configure(text=f"{data['keyword']} は{month}の日次ファイルに見つかりません。")
+            span = self.window.view.span_label if self.window.view and self.window.view.loaded else "取り込んだ期間"
+            self.empty.configure(text=f"{data['keyword']} は{span}の日次ファイルに見つかりません。")
             self.empty.pack(fill="x", pady=12, ipady=16)
             return
         self.empty.pack_forget()

@@ -1,6 +1,7 @@
 """集約（VBA: 集約 ＋ 取込みコピー ＋ シート削除）
 
-年月6桁を受け取り、その月の日次ファイルから「Aインプットログ」を読んで、日ごとに並べる。
+期間（開始日〜終了日。カレンダーで選ぶ）を受け取り、ファイル名の日付がその期間に入る日次ファイルから
+「Aインプットログ」を読んで、日ごとに並べる。年月6桁（その月の全部）も受ける。
 
 VBA との違い（決めたこと）:
 - **AllReports.xlsx は作らない（Q5）。** 共有サーバー上でファイルを消して作り直さないので、
@@ -8,6 +9,8 @@ VBA との違い（決めたこと）:
 - **年月の入力をやめたら、何もしない（Q3）。** VBA は前回の AllReports.xlsx を取り込んでいた
 - 年月は「数字6桁・月は01〜12」で確かめる（VBA は6文字かつ IsNumeric。通らない値は
   どちらにしても該当ファイルなしになるので、結果は変わらない）
+- **期間で選べる（VER2.2.0）。** VBA は年月6桁＝1か月分しか選べなかった。月の途中から・
+  月をまたいでも選べる。長すぎると読むのに時間とメモリがかかるので、最長 MAX_DAYS 日まで
 - 読めないファイルがあれば、取込全体を止めてファイル名を出す（Q9。VBA と同じく止める）。
   そのとき、前に取り込んだ月はそのまま残す
 
@@ -20,9 +23,11 @@ VBA との違い（決めたこと）:
 """
 from __future__ import annotations
 
+import calendar
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -46,6 +51,9 @@ class CollectError(Exception):
 
 _MONTH = re.compile(r"^[0-9]{6}$")
 _FULLWIDTH_DIGITS = {0xFF10 + i: ord("0") + i for i in range(10)}
+_DAY = re.compile(r"^([0-9]{4})[/\-.年]?([0-9]{1,2})[/\-.月]?([0-9]{1,2})日?$")
+
+MAX_DAYS = 62          # 一度に取り込める日数（2か月ぶん）
 
 
 def validate_month(text: object) -> str:
@@ -57,6 +65,99 @@ def validate_month(text: object) -> str:
         raise CollectError("入力形式が正しくありません。6桁の数字（例: 202401）を入力してください。",
                            "month_format")
     return value
+
+
+@dataclass(frozen=True)
+class Span:
+    """取り込む期間（ファイル名の日付。両端を含む）。"""
+
+    start: date
+    end: date
+
+    @classmethod
+    def month(cls, yyyymm: str) -> "Span":
+        year, month = int(yyyymm[:4]), int(yyyymm[4:])
+        return cls(date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1]))
+
+    @property
+    def days(self) -> int:
+        return (self.end - self.start).days + 1
+
+    @property
+    def is_month(self) -> bool:
+        """ちょうど1か月の全部（1日〜月末）か。"""
+        return (self.start.day == 1 and (self.start.year, self.start.month) == (self.end.year, self.end.month)
+                and self.end.day == calendar.monthrange(self.end.year, self.end.month)[1])
+
+    @property
+    def label(self) -> str:
+        """画面・印刷に出す名前（2024年07月分 / 2024/07/01〜2024/07/15 / 2024/07/01）。"""
+        if self.is_month:
+            return f"{self.start:%Y}年{self.start:%m}月分"
+        if self.start == self.end:
+            return f"{self.start:%Y/%m/%d}"
+        return f"{self.start:%Y/%m/%d}〜{self.end:%Y/%m/%d}"
+
+    @property
+    def key(self) -> str:
+        """ファイル名に付ける印（202407 / 20240701-20240715 / 20240701）。"""
+        if self.is_month:
+            return f"{self.start:%Y%m}"
+        if self.start == self.end:
+            return f"{self.start:%Y%m%d}"
+        return f"{self.start:%Y%m%d}-{self.end:%Y%m%d}"
+
+    def pattern(self, prefix: str) -> str:
+        """どのファイルを探したか（断りの文に出す）。"""
+        if self.start == self.end:
+            return f"{prefix}{self.start:%Y%m%d}*.xlsx"
+        return f"{prefix}{self.start:%Y%m%d}*.xlsx 〜 {prefix}{self.end:%Y%m%d}*.xlsx"
+
+
+def parse_day(text: object) -> Optional[date]:
+    """日付の文字（2024/07/01・2024-07-01・20240701・２０２４年７月１日）を日付にする。だめなら None。"""
+    value = str(text or "").strip().translate(_FULLWIDTH_DIGITS).replace("／", "/").replace("－", "-")
+    value = value.replace(" ", "")
+    found = _DAY.match(value)
+    if not found:
+        return None
+    try:
+        return date(int(found.group(1)), int(found.group(2)), int(found.group(3)))
+    except ValueError:
+        return None
+
+
+def validate_span(start_text: object, end_text: object) -> Span:
+    """開始日・終了日を確かめる。だめなら CollectError。"""
+    names = (("開始日", start_text, "start"), ("終了日", end_text, "end"))
+    days = []
+    for name, text, code in names:
+        if not str(text or "").strip():
+            raise CollectError(f"{name}を選んでください（カレンダーのボタンで選べます）。", f"{code}_empty")
+        day = parse_day(text)
+        if day is None:
+            raise CollectError(f"{name}の形が正しくありません。カレンダーで選ぶか、2024/07/01 の形で入れてください。",
+                               f"{code}_format")
+        days.append(day)
+    start, end = days
+    if start > end:
+        raise CollectError(f"開始日（{start:%Y/%m/%d}）が終了日（{end:%Y/%m/%d}）より後になっています。",
+                           "span_order")
+    span = Span(start, end)
+    if span.days > MAX_DAYS:
+        raise CollectError(f"期間が長すぎます（{span.days}日）。一度に取り込めるのは {MAX_DAYS}日までです。"
+                           f"\n{start:%Y/%m/%d} からなら {start + timedelta(days=MAX_DAYS - 1):%Y/%m/%d} までにしてください。",
+                           "span_too_long")
+    return span
+
+
+def to_span(value: object, end: object = None) -> Span:
+    """Span・年月6桁・(開始日, 終了日) のどれでも Span にする。"""
+    if isinstance(value, Span):
+        return value
+    if end is None:
+        return Span.month(validate_month(value))
+    return validate_span(value, end)
 
 
 @dataclass
@@ -86,7 +187,7 @@ class DaySheet:
 
 @dataclass
 class CollectResult:
-    yyyymm: str
+    span: Span
     source_dir: str
     days: list[DaySheet] = field(default_factory=list)
     loaded_at: float = 0.0
@@ -161,26 +262,26 @@ def summarize_day(day: DaySheet, cancel_text: str) -> None:
         day.first_at, day.last_at = min(times), max(times)
 
 
-def run(yyyymm: str, progress: Optional[Progress] = None, *,
+def run(span: object, progress: Optional[Progress] = None, *,
         settings: Optional[config.Settings] = None,
         sleep: Callable[[float], None] = time.sleep) -> CollectResult:
-    """その月の日次ファイルを読む。止めるときは CollectError。"""
+    """期間（Span か年月6桁）の日次ファイルを読む。止めるときは CollectError。"""
     progress = progress or (lambda *_a, **_k: None)
-    yyyymm = validate_month(yyyymm)
+    span = to_span(span)
     settings = settings or config.load()
     folder = settings.source_dir
     progress(2, "元フォルダを確かめています")
     if not folder.is_dir():
         raise CollectError(f"ソースフォルダが見つかりません。\n{folder}", "source_missing")
     try:
-        paths = source_files.list_month_files(folder, settings.file_prefix, yyyymm)
+        paths = source_files.list_period_files(folder, settings.file_prefix, span.start, span.end)
     except OSError as exc:
         raise CollectError(f"ソースフォルダを読めません（{exc}）。\n{folder}", "source_unreadable") from exc
     if not paths:
-        raise CollectError("指定された年月のファイルが見つかりません。\n"
-                           f"{folder}\\{settings.file_prefix}{yyyymm}*.xlsx", "no_files")
+        raise CollectError(f"指定された期間（{span.label}）のファイルが見つかりません。\n"
+                           f"{folder}\\{span.pattern(settings.file_prefix)}", "no_files")
 
-    result = CollectResult(yyyymm=yyyymm, source_dir=str(folder))
+    result = CollectResult(span=span, source_dir=str(folder))
     used_names: dict[str, int] = {}
     total = len(paths)
     for index, path in enumerate(paths, start=1):
@@ -208,7 +309,7 @@ def changed_files(result: CollectResult, settings: Optional[config.Settings] = N
     settings = settings or config.load()
     folder = Path(result.source_dir)
     try:
-        paths = source_files.list_month_files(folder, settings.file_prefix, result.yyyymm)
+        paths = source_files.list_period_files(folder, settings.file_prefix, result.span.start, result.span.end)
     except OSError:
         return []
     known = {d.file_name: d.stamp for d in result.days}

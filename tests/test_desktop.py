@@ -152,6 +152,61 @@ class 窓(unittest.TestCase):
             self.w.tab_lot.print()
             self.assertIn("ロット履歴_A000001", opened[-1].name)
 
+    def test_a_カレンダーで期間を選んで取り込む(self):
+        from datetime import date
+        tab = self.w.tab_import
+        self.w.show_tab(tab)
+        self.pump(lambda: bool(tab.dates), timeout=5)
+        self.assertIn(date(2024, 7, 2), tab.dates)              # 元フォルダの日付を裏で読む
+        tab.set_span(date(2024, 7, 2), date(2024, 7, 31))
+        tab.start_field.open()
+        popup = tab.start_field.popup
+        self.assertEqual(popup.caption.cget("text"), "2024年7月（ファイル 3件）")
+        cell = popup.cells[popup.cell_days.index(date(2024, 7, 2))]
+        self.assertEqual(str(cell.cget("background")), "#0b6d86")   # 選んでいる日は塗る
+        popup.move_month(-1)
+        self.assertTrue(popup.caption.cget("text").startswith("2024年6月"))
+        popup.move_month(1)
+        popup.set_cursor(date(2024, 7, 1))
+        popup.top.event_generate("<Return>")
+        self.root.update()
+        self.assertFalse(popup.top.winfo_exists())
+        self.assertEqual(tab.start_field.text(), "2024/07/01")
+        tab.end_field.open()
+        end_popup = tab.end_field.popup
+        end_popup.pick(date(2024, 7, 2))
+        self.assertEqual(tab.end_field.text(), "2024/07/02")
+        self.assertIn("2日間・ファイル 2件", tab.span_info.cget("text"))
+        tab.start_selected()
+        self.assertTrue(self.pump(lambda: jobs.get_registry().running() is None and not tab._watching))
+        self.assertEqual(self.w.view.span_label, "2024/07/01〜2024/07/02")
+        self.assertEqual(tab.days.row_count(), 2)
+
+    def test_b_終了日より後の開始日を選ぶと終了日を合わせる_長すぎる期間は断る(self):
+        from datetime import date
+        tab = self.w.tab_import
+        tab.set_span(date(2024, 7, 1), date(2024, 7, 5))
+        tab.start_field.set(date(2024, 7, 20), notify=True)
+        self.assertEqual(tab.end_field.text(), "2024/07/20")
+        tab.quick("whole_month")
+        self.assertEqual((tab.start_field.text(), tab.end_field.text()), ("2024/07/01", "2024/07/31"))
+        tab.set_span(date(2024, 1, 1), date(2024, 4, 1))
+        self.assertIn("日を超えています", tab.span_info.cget("text"))
+        tab.start_selected()
+        self.assertIn("期間が長すぎます", tab.result.cget("text"))
+        tab.end_field.var.set("2024/99/01")
+        tab.start_selected()
+        self.assertIn("終了日の形が正しくありません", tab.result.cget("text"))
+
+    def test_c_ログの期間もカレンダー(self):
+        from datetime import date
+        tab = self.w.tab_logs
+        tab.end.set(date(2026, 10, 18))
+        tab.start.open()
+        tab.start.popup.pick(date(2026, 10, 1))
+        self.assertEqual(tab.filters()["start"], "2026-10-01")
+        self.assertTrue(self.pump(lambda: not tab.loading))
+
     def test_8_取込中に閉じようとしたら確かめる(self):
         with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):
             with mock.patch.object(messagebox, "askyesno", lambda *a, **kw: False):

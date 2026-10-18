@@ -62,7 +62,7 @@ class 集約(unittest.TestCase):
         with self.assertRaises(collect.CollectError) as ctx:
             collect.run("202405", settings=self.settings)
         self.assertEqual(ctx.exception.code, "no_files")
-        self.assertIn("指定された年月のファイルが見つかりません", str(ctx.exception))
+        self.assertIn("指定された期間（2024年05月分）のファイルが見つかりません", str(ctx.exception))
 
     def test_元フォルダが無ければ止める(self):
         missing = settings_for(self.folder / "ない")

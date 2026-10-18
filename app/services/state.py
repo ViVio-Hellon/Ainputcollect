@@ -1,7 +1,7 @@
-"""いま取り込んである月（プロセスに1つ）
+"""いま取り込んである期間（プロセスに1つ）
 
 VBA ではブックのシートが状態だった。ここでは最後に取り込んだ結果を1つだけ持つ。
-取込に失敗したときは、前の結果をそのまま残す（画面には対象年月と取込日時を必ず出す）。
+取込に失敗したときは、前の結果をそのまま残す（画面には対象の期間と取込日時を必ず出す）。
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def reasoned_list() -> Optional[cancels.CancelList]:
 def lot(keyword: object) -> lot_history.LotHistory:
     result = current()
     if result is None:
-        raise lot_history.LotError("先に「取込」で年月を指定して取り込んでください。", "not_loaded")
+        raise lot_history.LotError("先に「取込」で期間を選んで取り込んでください。", "not_loaded")
     return lot_history.search(result, keyword)
 
 

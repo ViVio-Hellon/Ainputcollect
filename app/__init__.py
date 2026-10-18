@@ -12,7 +12,7 @@ from __future__ import annotations
 
 
 def connect_event_log() -> None:
-    """出来事の記録に、ログの置き場所（「設定」）と取り込んでいた月を渡す。起動のときに1度呼ぶ。"""
+    """出来事の記録に、ログの置き場所（「設定」）と取り込んでいた期間を渡す。起動のときに1度呼ぶ。"""
     from app_core import event_log
 
     from . import config
@@ -20,7 +20,7 @@ def connect_event_log() -> None:
 
     def month() -> dict:
         result = state.current()
-        return {"month": f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分"} if result else {}
+        return {"month": result.span.label} if result else {}   # 名前は前の版の記録と揃える
 
     event_log.set_dir_provider(lambda: config.load().log_dir)
     event_log.set_extra_provider(month)

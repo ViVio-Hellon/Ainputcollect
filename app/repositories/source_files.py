@@ -1,6 +1,7 @@
 """共有フォルダーの日次ファイルを、読むだけで扱う
 
-- 対象は `<file_prefix><年月6桁>*.xlsx`（VBA の Dir と同じ）。並びはファイル名順
+- 対象は `<file_prefix><年月日8桁>*.xlsx` のうち、ファイル名の日付が指定の期間に入るもの
+  （VBA の Dir `<file_prefix><年月6桁>*.xlsx` を、月の途中から・月をまたいでも選べるように広げた）。並びはファイル名順
   （共有サーバーの NTFS で Dir が返す順と同じ）。Excel のロックファイル（`~$`）は対象にしない
 - **ファイルは中身をまとめて読み込んで、すぐ閉じる。** 開いたままにしない
   （python-web-tools の source_db と同じ考え方。上流が差し替えられなくなるのを防ぐ）
@@ -14,6 +15,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -44,20 +46,35 @@ def stamp_of(path: Path) -> Optional[Stamp]:
     return Stamp(st.st_size, st.st_mtime_ns)
 
 
-def list_month_files(folder: Path, prefix: str, yyyymm: str) -> list[Path]:
-    """その年月のファイルを、ファイル名順に返す。"""
-    head = f"{prefix}{yyyymm}".casefold()
+def file_date(name: str, prefix: str) -> Optional[date]:
+    """ファイル名の日付（`<prefix>20240701….xlsx` → 2024-07-01）。対象外の名前なら None。"""
+    if name.startswith("~$") or not name.casefold().endswith(".xlsx"):
+        return None
+    if not name.casefold().startswith(prefix.casefold()):
+        return None
+    digits = name[len(prefix):len(prefix) + 8]
+    if len(digits) != 8 or not (digits.isascii() and digits.isdigit()):
+        return None
+    try:
+        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    except ValueError:
+        return None
+
+
+def list_dated_files(folder: Path, prefix: str) -> list[tuple[date, Path]]:
+    """元フォルダの日次ファイルを (ファイル名の日付, パス) で、ファイル名順に返す。"""
     found = []
     with os.scandir(folder) as entries:
         for entry in entries:
-            name = entry.name
-            if name.startswith("~$"):
-                continue
-            if not name.casefold().startswith(head) or not name.casefold().endswith(".xlsx"):
-                continue
-            if entry.is_file():
-                found.append(Path(entry.path))
-    return sorted(found, key=lambda p: p.name)
+            day = file_date(entry.name, prefix)
+            if day is not None and entry.is_file():
+                found.append((day, Path(entry.path)))
+    return sorted(found, key=lambda item: item[1].name)
+
+
+def list_period_files(folder: Path, prefix: str, start: date, end: date) -> list[Path]:
+    """ファイル名の日付が start〜end（両端を含む）のファイルを、ファイル名順に返す。"""
+    return [path for day, path in list_dated_files(folder, prefix) if start <= day <= end]
 
 
 class SheetCache:
@@ -126,5 +143,5 @@ def read_day_sheet(path: Path, sheet_name: str, *,
 
 
 def forget_other_files(keep: list[Path]) -> None:
-    """月を替えたら、前の月の分を覚えておかない。"""
+    """期間を替えたら、前の期間の分を覚えておかない。"""
     _cache.forget_except({str(p) for p in keep})

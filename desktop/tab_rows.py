@@ -17,17 +17,17 @@ from .widgets import DetailPanel, Table, sheet_columns
 KINDS = {
     "cancels": {
         "title": "キャンセル一覧", "export": "キャンセル一覧をCSVに保存",
-        "none": "{month}にキャンセルはありません（区分が ｷｬﾝｾﾙ の行が0件）。",
+        "none": "{span}にキャンセルはありません（区分が ｷｬﾝｾﾙ の行が0件）。",
         "pick": "一覧から選ぶか、ロットNOを入れると、キャンセルした行の30項目を出します。",
         "intro": "",
         "reason_label": "キャンセル理由",
     },
     "reasoned": {
         "title": "理由付き登録", "export": "理由付き登録をCSVに保存",
-        "none": "{month}に理由付きの登録はありません（区分が ﾄｳﾛｸ で理由が入った行が0件）。",
+        "none": "{span}に理由付きの登録はありません（区分が ﾄｳﾛｸ で理由が入った行が0件）。",
         "pick": "一覧から選ぶか、ロットNOを入れると、その登録の30項目を出します。",
         "intro": "区分（B列）が ﾄｳﾛｸ で、理由（DB列）が入っている登録の行です。キャンセルではありません"
-                 "（キャンセル一覧には入りません）。同じロットのキャンセルが取り込んだ月にあれば「直前のキャンセル」に出します。",
+                 "（キャンセル一覧には入りません）。同じロットのキャンセルが取り込んだ期間にあれば「直前のキャンセル」に出します。",
         "reason_label": "理由",
     },
 }
@@ -98,8 +98,8 @@ class RowsTab:
         self.count.configure(text=f"{count}件" if self.data else "")
         if not has:
             self.split.pack_forget()
-            text = ("まだ取り込んでいません。「取込」で年月を指定してください。" if not self.data
-                    else self.conf["none"].format(month=view.month_label or "この月"))
+            text = ("まだ取り込んでいません。「取込」で期間を選んでください。" if not self.data
+                    else self.conf["none"].format(span=view.span_label or "この期間"))
             self.empty.configure(text=text)
             self.empty.pack(fill="x", pady=12, ipady=16)
             return

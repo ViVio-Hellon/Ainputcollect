@@ -9,7 +9,8 @@
 | 操作 | 関数 | 元（ブラウザー版の API） |
 | --- | --- | --- |
 | いまの状態 | `state_view` | GET /api/state |
-| 取込を始める | `start_import` | POST /api/month/load |
+| 取込を始める | `start_import` | POST /api/month/load（VER2.2.0 から期間） |
+| カレンダーの印 | `file_dates` | （VER2.2.0 で追加） |
 | キャンセル一覧・理由付き登録 | `rows_view` | GET /api/cancels・/api/reasoned |
 | ロット履歴 | `lot` | GET /api/lot |
 | CSV に保存 | `export` | POST /api/export |
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import config
-from app.repositories import csv_store
+from app.repositories import csv_store, source_files
 from app.models import columns as C
 from app.services import cancels, collect, lot_history, places, printing, state
 from app_core import app_config, event_log, jobs, user_settings
@@ -54,18 +55,22 @@ class _Outcome:
         return self._text
 
 
-def start_import(yyyymm_text: object) -> jobs.Job:
-    """取込を別スレッドで始めて、すぐ戻る。進み具合は `jobs.get_registry()` で見る。"""
+def start_import(start: object, end: object = None) -> jobs.Job:
+    """取込を別スレッドで始めて、すぐ戻る。進み具合は `jobs.get_registry()` で見る。
+
+    `start_import("2024/07/01", "2024/07/15")` で期間、`start_import("202407")` でその月の全部。
+    """
     try:
-        yyyymm = collect.validate_month(yyyymm_text)
+        span = collect.to_span(start, end)
     except collect.CollectError as exc:
-        raise Refused(str(exc), code=exc.code, field="yyyymm") from exc
+        field = "end" if exc.code.startswith("end") else ("yyyymm" if exc.code.startswith("month") else "start")
+        raise Refused(str(exc), code=exc.code, field=field) from exc
 
     def work(progress) -> _Outcome:
         try:
-            result = collect.run(yyyymm, progress)
+            result = collect.run(span, progress)
         except collect.CollectError as exc:
-            log.info("取込を止めました（%s）: %s", yyyymm, exc)
+            log.info("取込を止めました（%s）: %s", span.label, exc)
             return _Outcome(False, str(exc))
         state.set_result(result)
         found = state.cancel_list()
@@ -75,9 +80,18 @@ def start_import(yyyymm_text: object) -> jobs.Job:
                               f"理由付き登録 {len(reasoned.rows) if reasoned else 0}件")
 
     try:
-        return jobs.get_registry().start("collect", f"{yyyymm[:4]}年{yyyymm[4:]}月分の取込", work)
+        return jobs.get_registry().start("collect", f"{span.label}の取込", work)
     except jobs.JobBusy as exc:
         raise Refused(f"{exc.running.label}の途中です。終わるまでお待ちください。", code="busy") from exc
+
+
+def file_dates() -> set:
+    """元フォルダにある日次ファイルの日付（カレンダーで印を付ける）。読めなければ空。"""
+    settings = config.load()
+    try:
+        return {day for day, _path in source_files.list_dated_files(settings.source_dir, settings.file_prefix)}
+    except OSError:
+        return set()
 
 
 # ------------------------------------------------------------------
@@ -99,8 +113,8 @@ class DayRow:
 class StateView:
     loaded: bool
     settings: config.Settings
-    yyyymm: str = ""
-    month_label: str = ""
+    span: Optional[collect.Span] = None
+    span_label: str = ""
     files: int = 0
     period: tuple = ("", "")
     loaded_at: str = ""
@@ -113,7 +127,7 @@ class StateView:
     def chips(self) -> list[str]:
         if not self.loaded:
             return ["まだ取り込んでいません"]
-        out = [self.month_label, f"{self.files}ファイル"]
+        out = [self.span_label, f"{self.files}ファイル"]
         if self.period[0]:
             out.append(f"記録 {self.period[0][5:16]} 〜 {self.period[1][5:16]}")
         out.append(f"取込 {self.loaded_at}")
@@ -136,8 +150,7 @@ def state_view() -> StateView:
         days.append(DayRow(d.file_name, d.sheet_name, max(0, d.last_row - 5), d.registrations,
                            d.continuations, d.cancels, d.reasoned, period))
     return StateView(
-        loaded=True, settings=settings, yyyymm=result.yyyymm,
-        month_label=f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分", files=result.files,
+        loaded=True, settings=settings, span=result.span, span_label=result.span.label, files=result.files,
         period=(first, last),
         loaded_at=datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
         cancel_count=len(found.rows) if found else 0,
@@ -168,18 +181,18 @@ def export(kind: str, no: str = "") -> tuple[Path, int]:
     """CSV に保存（ダウンロードではなく、保存先のフォルダーへ書く）。書いた場所と行数を返す。"""
     result = state.current()
     if result is None:
-        raise Refused("先に「取込」で年月を指定して取り込んでください。", code="not_loaded")
+        raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     settings = config.load()
     if kind in ("cancels", "reasoned"):
         found = rows_view(kind)
         header = found.header.to_json()
         rows = [r.values for r in found.rows]
-        base = f"{'キャンセル一覧' if kind == 'cancels' else '理由付き登録'}_{result.yyyymm}"
+        base = f"{'キャンセル一覧' if kind == 'cancels' else '理由付き登録'}_{result.span.key}"
     elif kind == "lot":
         history = lot(no)
         header = history.header.to_json()
         rows = [r["values"] for r in history.table()]
-        base = f"ロット履歴_{history.keyword}_{result.yyyymm}"
+        base = f"ロット履歴_{history.keyword}_{result.span.key}"
     else:
         raise Refused("保存するものを選んでください。", code="kind")
     try:
@@ -406,11 +419,11 @@ def print_rows(kind: str, mode: str, index: int = -1) -> Path:
     result = state.current()
     found = rows_view(kind) if result is not None else None
     if found is None:
-        raise Refused("先に「取込」で年月を指定して取り込んでください。", code="not_loaded")
+        raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     if mode not in PRINT_MODES:
         raise Refused("印刷するものを選んでください。", code="mode")
     name = "キャンセル一覧" if kind == "cancels" else "理由付き登録"
-    month = f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分"
+    month = result.span.label
     data = found.to_json()
     rows = data["rows"]
     if not rows:
@@ -436,7 +449,7 @@ def print_rows(kind: str, mode: str, index: int = -1) -> Path:
                 line.append(r["after_cancel"] or "—")
             lines.append(line)
         body = printing.table(headers, lines, nowrap={0, 1, 2})
-        return _write_print(f"{name}_{result.yyyymm}_一覧",
+        return _write_print(f"{name}_{result.span.key}_一覧",
                             printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body, landscape=False))
     if mode in ("detail_one", "detail_all"):
         if mode == "detail_one":
@@ -446,12 +459,12 @@ def print_rows(kind: str, mode: str, index: int = -1) -> Path:
         else:
             picked = rows
         body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}") for i, r in enumerate(picked))
-        base = f"{name}_{result.yyyymm}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
+        base = f"{name}_{result.span.key}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
         return _write_print(base, printing.page(title, f"{len(picked)}件（{PRINT_MODES[mode]}）", body,
                                                 landscape=False))
     keep = [cancels.STORE_COLUMNS.index(c) for c in (C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     body = printing.split_table(data["header"], [r["values"] for r in rows], keep=keep)
-    return _write_print(f"{name}_{result.yyyymm}_表",
+    return _write_print(f"{name}_{result.span.key}_表",
                         printing.page(title, f"{len(rows)}件（{PRINT_MODES[mode]}）", body))
 
 
@@ -462,7 +475,7 @@ def print_lot(keyword: object) -> Path:
     if not data["count"]:
         raise Refused(f"{data['keyword']} は見つかりません。先に「探す」で確かめてください。", code="empty")
     result = state.current()
-    month = f"{result.yyyymm[:4]}年{result.yyyymm[4:]}月分" if result else ""
+    month = result.span.label if result else ""
     cols = lot_history.HISTORY_COLUMNS
     keep = [cols.index(c) for c in (1, C.COL_KUBUN, C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     classes, last = [], 0

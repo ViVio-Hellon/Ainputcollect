@@ -87,6 +87,7 @@ def apply(root: tk.Tk) -> Fonts:
     style.configure("Card.TLabel", background=SURFACE)
     style.configure("Muted.TLabel", foreground=MUTED, font=fonts.small)
     style.configure("CardMuted.TLabel", background=SURFACE, foreground=MUTED, font=fonts.small)
+    style.configure("CardWarn.TLabel", background=SURFACE, foreground=WARN, font=fonts.small)
     style.configure("Title.TLabel", font=fonts.big)
     style.configure("CardTitle.TLabel", background=SURFACE, font=fonts.big)
     style.configure("Bar.TFrame", background=BAR)
@@ -100,6 +101,7 @@ def apply(root: tk.Tk) -> Fonts:
     style.configure("TButton", padding=(12, 5))
     style.configure("Card.TRadiobutton", background=SURFACE)
     style.configure("Primary.TButton", font=fonts.bold)
+    style.configure("Small.TButton", padding=(4, 3))          # カレンダーの ▼・‹ › など
     style.configure("TNotebook", background=GROUND)
     style.configure("TNotebook.Tab", padding=(14, 6))
     style.configure("Treeview", rowheight=line + 8, font=fonts.mono_font, background=SURFACE,

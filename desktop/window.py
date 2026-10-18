@@ -122,7 +122,7 @@ class MainWindow:
     def recollect(self) -> None:
         if self.view and self.view.loaded:
             self.show_tab(self.tab_import)
-            self.tab_import.start(self.view.yyyymm)
+            self.tab_import.start_span(self.view.span)
 
     # -- 操作 ------------------------------------------------------------
     def do(self, label: str, work: Callable[[], Any], *, input: Optional[dict] = None,  # noqa: A002

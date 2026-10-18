@@ -15,6 +15,7 @@ from app_core import event_rules as rule
 from app_core import ops
 
 from . import theme
+from .calendar_picker import DateField
 from .widgets import Table
 
 SCOPE_KEYS = list(rule.SCOPE_LABELS)
@@ -33,12 +34,16 @@ class LogsTab:
         bar = ttk.Frame(self.frame, style="Card.TFrame", padding=(12, 8))
         bar.pack(fill="x")
         today = date.today()
-        self.start = tk.StringVar(value=(today - timedelta(days=actions.DEFAULT_DAYS - 1)).isoformat())
-        self.end = tk.StringVar(value=today.isoformat())
+        span = lambda: (self.start.value(), self.end.value())  # noqa: E731
         ttk.Label(bar, text="期間", style="Card.TLabel").pack(side="left")
-        ttk.Entry(bar, textvariable=self.start, width=11).pack(side="left", padx=(6, 2))
+        self.start = DateField(bar, window.fonts, value=today - timedelta(days=actions.DEFAULT_DAYS - 1),
+                               span=span, title="ログの期間（はじめ）", style="CardInner.TFrame",
+                               on_change=lambda d: self.load())
+        self.start.pack(side="left", padx=(6, 2))
         ttk.Label(bar, text="〜", style="Card.TLabel").pack(side="left")
-        ttk.Entry(bar, textvariable=self.end, width=11).pack(side="left", padx=(2, 12))
+        self.end = DateField(bar, window.fonts, value=today, span=span, title="ログの期間（おわり）",
+                             style="CardInner.TFrame", on_change=lambda d: self.load())
+        self.end.pack(side="left", padx=(2, 12))
         ttk.Label(bar, text="見る範囲", style="Card.TLabel").pack(side="left")
         self.scope = ttk.Combobox(bar, values=[rule.SCOPE_LABELS[k] for k in SCOPE_KEYS], state="readonly", width=18)
         self.scope.current(SCOPE_KEYS.index(rule.DEFAULT_SCOPE))
@@ -87,7 +92,9 @@ class LogsTab:
     # -- 読む ------------------------------------------------------------
     def filters(self) -> dict:
         terminal = self.terminal.get()
-        return {"start": self.start.get(), "end": self.end.get(),
+        start, end = self.start.value(), self.end.value()
+        return {"start": start.isoformat() if start else self.start.text(),
+                "end": end.isoformat() if end else self.end.text(),
                 "scope": SCOPE_KEYS[max(0, self.scope.current())],
                 "terminal": "" if terminal == "全部の端末" else terminal, "text": self.text.get().strip()}
 
@@ -142,8 +149,8 @@ class LogsTab:
         keep = self.terminal.get()
         self.terminal.configure(values=terminals)
         self.terminal.set(keep if keep in terminals else "全部の端末")
-        self.start.set(data["start"])
-        self.end.set(data["end"])
+        self.start.set(date.fromisoformat(data["start"]))
+        self.end.set(date.fromisoformat(data["end"]))
         c = data["counts"]
         self.counts.configure(text=f"{data['start']} 〜 {data['end']}: エラー {c['errors']}件 / エラー・警告・断り "
                                    f"{c['problems']}件 / 全部 {c['all']}件 ── {len(self.rows)}件を表示")
