@@ -49,6 +49,58 @@ class 実データ(unittest.TestCase):
         self.assertEqual([(r.lot, r.time, r.after_cancel) for r in rows],
                          [("N615A52", "00:03:50", ""), ("N615B51", "00:08:05", "")])
 
+    def test_ロットNO空欄の行_実データの登録をキャンセルに見立てて抜き出す(self):
+        """実データにある2〜12行のロット（登録）を、そのままキャンセルに見立てる（手元で書き換えるだけ）。
+
+        続きの行がどれも同じロットのキャンセルとして入り、ロットごとの列（時間・担当者・端末ID・理由・検番）は
+        1行目のもの、梱包ごとの値（厚・巾・丈・重量）はその行のものになることを確かめる。
+        """
+        import copy
+        from app.models import columns as C
+        from app.services import cancels, detail
+        result = copy.deepcopy(self.july)
+        expected = []                                  # (ファイル, 1行目, 行の数)
+        for day in result.days:
+            if day.sheet is None:
+                continue
+            rows = list(day.rows())
+            for i, row in enumerate(rows):
+                if C.is_blank_lot(day.value(row, C.COL_LOT)):
+                    continue
+                size = 1
+                while i + size < len(rows) and C.is_blank_lot(day.value(rows[i + size], C.COL_LOT)):
+                    size += 1
+                if size > 1:
+                    day.sheet.rows[row][C.COL_KUBUN - 1] = self.settings.cancel_text
+                    expected.append((day.file_name, row, size))
+        self.assertEqual(len(expected), 157)                   # 7月分の2行以上のロット
+        found = cancels.extract(result, self.settings.cancel_text)
+        self.assertEqual(found.events, len(expected))
+        self.assertEqual(len(found.rows), sum(size for _f, _r, size in expected))
+        by_first = {}
+        for row in found.rows:
+            if row.is_first:
+                by_first[(row.file_name, row.row_no)] = row
+        sheets = {d.file_name: d for d in result.days}
+        for file_name, first_row, size in expected:
+            first = by_first[(file_name, first_row)]
+            group = [r for r in found.rows if r.file_name == file_name and first_row <= r.row_no < first_row + size]
+            self.assertEqual([(r.pack, r.packs) for r in group], [(n, size) for n in range(1, size + 1)])
+            self.assertEqual({r.lot for r in group}, {first.lot})
+            first_fields = {f["label"]: f["value"] for g in first.detail for f in g["fields"]}
+            for r in group[1:]:
+                fields = {f["label"]: f["value"] for g in r.detail for f in g["fields"]}
+                for label in ("時間", "担当者", "端末ID", "キャンセル理由", "検番"):
+                    self.assertEqual(fields[label], first_fields[label], (file_name, r.row_no, label))
+                self.assertEqual(fields["厚1"], detail.show(detail.FIELDS[[f.label for f in detail.FIELDS].index("厚1")],
+                                                            sheets[file_name].value(r.row_no, 41)))
+                self.assertEqual(r.values[1], first.lot)       # CSV でもロットNO は埋まる
+                self.assertEqual(r.values[0], "")              # 区分は元のまま（空欄）
+            # ロット履歴でも同じ行がまとまる
+            history = lot_history.search(result, first.lot)
+            block = [b for b in history.blocks if b.day.file_name == file_name and b.start_row == first_row]
+            self.assertEqual(len(block[0].rows), size)
+
     def test_00時台の時刻(self):
         rows = lot_history.search(self.july, "N615A52").table()
         self.assertEqual(rows[0]["values"][-2:], ["2024.07.02", "00:03:50"])

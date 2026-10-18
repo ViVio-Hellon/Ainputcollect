@@ -19,7 +19,7 @@ KINDS = {
         "title": "キャンセル一覧", "export": "キャンセル一覧をCSVに保存",
         "none": "{span}にキャンセルはありません（区分が ｷｬﾝｾﾙ の行が0件）。",
         "pick": "一覧から選ぶか、ロットNOを入れると、キャンセルした行の30項目を出します。"
-                "ロットNO が空欄の行（2梱包目以降）は上の行と同じロットとして一覧に入れ、「梱包」に 2/3 のように出します。",
+                "ロットNO が空欄の行（2梱包目以降など）は上の行と同じロットとして一覧に入れ、「行」に 2/3 のように出します。",
         "intro": "",
         "reason_label": "キャンセル理由",
     },
@@ -78,7 +78,7 @@ class RowsTab:
         self.split = ttk.PanedWindow(self.frame, orient="horizontal")
         left = ttk.Frame(self.split, style="Card.TFrame", padding=2)
         self.table = Table(left, height=18, on_select=self.select)
-        columns = [("年月日", 100), ("時分秒", 80), ("ロットNO", 100), ("梱包", 60, "center"), ("検査NO", 100),
+        columns = [("年月日", 100), ("時分秒", 80), ("ロットNO", 100), ("行", 60, "center"), ("検査NO", 100),
                    ("端末ID", 70),
                    ("担当者", 130), ("理由", 120)]
         if kind == "reasoned":
@@ -122,7 +122,7 @@ class RowsTab:
         rows = []
         for r in self.data["rows"]:
             reason = r["reason"] if self.kind == "reasoned" else field_of(r, self.conf["reason_label"])
-            line = [r["date"], r["time"], r["lot"], r["pack_label"], field_of(r, "検番") or "〃",
+            line = [r["date"], r["time"], r["lot"], r["pack_label"], field_of(r, "検番"),
                     r["terminal"], field_of(r, "担当者"), reason]
             if self.kind == "reasoned":
                 line.append(r["after_cancel"][5:] if r["after_cancel"] else "—")

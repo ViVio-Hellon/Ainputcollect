@@ -14,7 +14,15 @@ VBA のコンボは格納の2列目（ロットNO）の一覧で、同じロッ�
 2梱包目以降の行がこれに当たる（区分も空欄）。キャンセルを抜き出すときはこの決まりで、
 キャンセルの行のすぐ下に続く空欄の行も**同じロットのキャンセル**として一覧に入れ、ロットNO を埋める
 （VBA は区分が ｷｬﾝｾﾙ の行だけを写していたので、2梱包目以降が落ちていた）。
-何梱包目かは `pack` / `packs`。年月日・時分秒は空欄なので、画面では上の行のものを出す（`at`）。
+ロットの何行目かは `pack` / `packs`（1 = キャンセル・登録の行）。
+
+実データの続きの行（643行・2〜12行のロット238件）の傾向:
+- 続きの行は必ず1行目のすぐ下にある（ファイルの先頭に続きの行は無い）
+- 多くは2梱包目以降（厚・巾・丈・重量・梱包コードなど AI〜CA が入る）。不良BOX（CE〜CY）や
+  オーダー情報（AC〜AH）だけの行もある
+- **ロットごとの列（A〜AB・CZ〜DD = 検査NO・端末ID・担当者・理由・年月日・時分秒）は必ず空欄**
+そこで、画面・印刷・詳細30項目では、ロットごとの列を1行目のもので埋めて見せる（`C.LOT_LEVEL_COLUMNS`）。
+CSV と「格納シートと同じ表」はロットNO だけ埋め、ほかは元のまま（区分を埋めるとキャンセルが増えて見えるため）。
 理由付き登録も同じ決まりで抜き出す。
 
 【理由付き登録】（Q16 の回答で足した別の一覧。VBA には無い）
@@ -54,12 +62,12 @@ class CancelRow:
     detail: list[dict] = field(default_factory=list)
     #: 理由付き登録だけ: 同じロットの直前のキャンセル（"2026/10/01 02:31:53"。無ければ空）
     after_cancel: str = ""
-    #: 端末ID（CZ列。空白なら「（空白）」。2梱包目以降は上の行のもの）
+    #: 端末ID（CZ列。空白なら「（空白）」。続きの行は1行目のもの）
     terminal: str = ""
-    #: 何梱包目か（1 = キャンセル・登録の行そのもの）と、そのロットの梱包の数
+    #: ロットの何行目か（1 = キャンセル・登録の行そのもの）と、そのロットの行の数（多くは梱包の数）
     pack: int = 1
     packs: int = 1
-    #: 2梱包目以降: 上の行（1梱包目）の年月日・時分秒
+    #: 続きの行: 1行目の年月日・時分秒
     parent_date: str = ""
     parent_time: str = ""
 
@@ -69,7 +77,7 @@ class CancelRow:
 
     @property
     def date(self) -> str:
-        """年月日（2梱包目以降は空欄なので上の行のもの）。"""
+        """年月日（続きの行は空欄なので1行目のもの）。"""
         return self.values[STORE_COLUMNS.index(C.COL_DATE)].strip() or self.parent_date
 
     @property
@@ -98,7 +106,7 @@ class CancelList:
 
     @property
     def events(self) -> int:
-        """キャンセル（登録）の回数 ＝ 1梱包目の行の数。"""
+        """キャンセル（登録）の回数 ＝ 1行目の数。"""
         return sum(1 for r in self.rows if r.is_first)
 
     def lots(self) -> list[str]:
@@ -159,7 +167,7 @@ def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = No
     for day in result.days:
         if day.sheet is None:
             continue
-        owner: "CancelRow | None" = None      # いま続いているロットの1梱包目（合う行でなければ None）
+        owner: "CancelRow | None" = None      # いま続いているロットの1行目（合う行でなければ None）
         owner_lot = ""                        # いちばん近い、ロットNO が空欄でない行のロットNO
         group: list[CancelRow] = []
         for row_no in day.rows():
@@ -176,19 +184,25 @@ def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = No
                 if not match(kubun, reason):
                     continue
             elif owner is None and not match(kubun, reason):
-                continue                      # 合わない行の2梱包目以降
+                continue                      # 合わない行の続きの行
+            shown = value_of
+            if blank and owner is not None:
+                # ロットごとの列は続きの行では空欄なので、1行目のものを見せる
+                def shown(col: int, _own=value_of, _first=owner.row_no, _day=day):
+                    if col in C.LOT_LEVEL_COLUMNS and C.is_blank_lot(_own(col)):
+                        return _day.value(_first, col)
+                    return _own(col)
             row = CancelRow(
                 index=len(rows), sheet_name=day.sheet_name, file_name=day.file_name,
                 row_no=row_no, lot=owner_lot,
                 values=[cell_text(col, value_of(col)) for col in STORE_COLUMNS],
-                detail=_relabel(detail.build(value_of), relabel),
-                terminal=terminals.key_of(value_of(C.COL_TERMINAL)))
+                detail=_relabel(detail.build(shown), relabel),
+                terminal=terminals.key_of(shown(C.COL_TERMINAL)))
             if blank:
                 row.values[lot_col] = owner_lot          # 空欄のロットNO を上の行のもので埋める
                 if owner is not None:
                     row.pack = len(group) + 1
                     row.parent_date, row.parent_time = owner.date, owner.time
-                    row.terminal = owner.terminal
                     group.append(row)
                 else:                                    # 区分がキャンセルの、空欄のロットNO の行
                     _close(group)

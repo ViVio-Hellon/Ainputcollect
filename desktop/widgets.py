@@ -206,7 +206,7 @@ class DetailPanel(ttk.Frame):
             tk.Label(body, text=self.empty_text, background=theme.SURFACE, foreground=theme.MUTED,
                      font=self.fonts.body, wraplength=420, justify="left").pack(anchor="w", pady=8)
             return
-        pack = f"・{row['pack']}/{row['packs']}梱包目" if row.get("packs", 1) > 1 else ""
+        pack = f"・ロットの{row['pack']}/{row['packs']}行目" if row.get("packs", 1) > 1 else ""
         self.where.configure(text=f"{row['date']} {row['time']}{pack}・{row['file']} の {row['row']} 行目")
         for group in row["detail"]:
             tk.Label(body, text=group["group"], background=theme.SURFACE, foreground=theme.MUTED,

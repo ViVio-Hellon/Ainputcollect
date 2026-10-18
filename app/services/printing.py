@@ -216,7 +216,7 @@ def detail_card(row: dict, *, title: str) -> str:
         cells = "".join(f"<div><span>{esc(f['label'])}</span><b>{esc(f['value']) or '—'}</b></div>"
                         for f in group["fields"])
         groups.append(f"<div class='group'>{esc(group['group'])}</div><div class='grid'>{cells}</div>")
-    pack = f"・{row['pack']}/{row['packs']}梱包目" if row.get("packs", 1) > 1 else ""
+    pack = f"・ロットの{row['pack']}/{row['packs']}行目" if row.get("packs", 1) > 1 else ""
     where = f"{row['date']} {row['time']}{pack}・{row['file']} の {row['row']} 行目"
     return f"<div class='card'><h3>{esc(title)}　<span class='mono'>{esc(where)}</span></h3>{''.join(groups)}</div>"
 

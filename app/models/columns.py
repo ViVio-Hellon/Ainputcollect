@@ -35,6 +35,12 @@ EXTRACT_DELETED = range(5, 28)
 CONTINUATION_LOT = " " * 7
 
 
+# ロットごとの列（1行目にだけ入り、続きの行では必ず空欄）。実データの続きの行 643行で確かめた:
+# A〜AB（SEQ・区分・ロットNO・検査NO・ロット情報）と CZ〜DD（端末ID・担当者・理由・年月日・時分秒）。
+# 続きの行に入るのは、梱包ごとの値（AI〜CA）・オーダー情報（AC〜AH）・不良BOX（CE〜CY）だけ
+LOT_LEVEL_COLUMNS = frozenset(list(range(1, 29)) + list(range(104, 109)))
+
+
 def is_blank_lot(value) -> bool:
     """ロットNO（C列）が空欄か。**空欄の行は上の行と同じロット**（2行空欄なら上の上。VER2.3.1 の現場の決まり）。
 

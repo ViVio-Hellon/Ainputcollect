@@ -76,6 +76,22 @@ class ロットNOが空欄の行(unittest.TestCase):
         self.assertEqual({r.terminal for r in found.rows}, {"ID"})
         self.assertEqual(found.lots(), ["A000001"])
 
+    def test_続きの行の詳細はロットごとの列を1行目から_梱包ごとの値はその行から(self):
+        found = self.extract([
+            F.record(1, kubun="ｷｬﾝｾﾙ", lot="A000001", kensa="K000001", date="0240702", time="0020000",
+                     CZ="ID", DA="ｶﾘﾒｲ          ", DB="ｺﾝﾎﾟｳｶ        ", AO="  1.961"),
+            F.continuation(2, AO="  1.954"),                       # 2梱包目
+            F.continuation(3, CE="  1", CF="  5"),                 # 不良BOX だけの行（実データにもある）
+        ])
+        first, second, third = found.rows
+        fields = {f["label"]: f["value"] for g in second.detail for f in g["fields"]}
+        self.assertEqual((fields["時間"], fields["担当者"], fields["端末ID"], fields["キャンセル理由"], fields["検番"]),
+                         ("2024/07/02", "ｶﾘﾒｲ", "ID", "ｺﾝﾎﾟｳｶ", "K000001"))
+        self.assertEqual(fields["厚1"], "1.954")                   # その行の値
+        self.assertEqual((second.values[0], second.values[2]), ("", ""))   # CSV は区分・検査NO を元のまま
+        self.assertEqual(second.values[1], "A000001")             # ロットNO だけ埋める
+        self.assertEqual((third.pack, third.packs, third.lot), (3, 3, "A000001"))
+
     def test_空欄は空白7文字でなくても同じ(self):
         found = self.extract([
             F.record(1, kubun="ｷｬﾝｾﾙ", lot="A000001", date="0240702", time="0020000"),

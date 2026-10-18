@@ -495,12 +495,12 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
 
     title = f"{name}　{month}"
     if mode == "list":
-        headers = ["年月日", "時分秒", "ロットNO", "梱包", "検査NO", "端末ID", "担当者", "理由"]
+        headers = ["年月日", "時分秒", "ロットNO", "行", "検査NO", "端末ID", "担当者", "理由"]
         if kind == "reasoned":
             headers.append("直前のキャンセル")
         lines = []
         for r in rows:
-            line = [r["date"], r["time"], r["lot"], r["pack_label"], field(r, "検番") or "〃", r["terminal"],
+            line = [r["date"], r["time"], r["lot"], r["pack_label"], field(r, "検番"), r["terminal"],
                     field(r, "担当者"),
                     r["reason"] if kind == "reasoned" else field(r, "キャンセル理由")]
             if kind == "reasoned":
@@ -517,7 +517,7 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
         else:
             picked = rows
         body = "".join(printing.detail_card(r, title=f"{i + 1}. ロットNO {r['lot']}"
-                                                   + (f"（{r['pack_label']}梱包目）" if r["packs"] > 1 else ""))
+                                                   + (f"（ロットの{r['pack_label']}行目）" if r["packs"] > 1 else ""))
                        for i, r in enumerate(picked))
         base = f"{name}_{result.span.key}{_terminal_part(terminal)}_詳細" + (f"_{picked[0]['lot']}" if mode == "detail_one" else "")
         return _write_print(base, printing.page(title, f"{len(picked)}行（{PRINT_MODES[mode]}）", body,
