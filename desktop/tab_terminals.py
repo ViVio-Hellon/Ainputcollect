@@ -14,7 +14,7 @@ from app import actions
 from . import theme
 from .widgets import Table
 
-COLUMNS = [("端末ID", 90), ("ﾄｳﾛｸ", 70, "e"), ("続き行", 70, "e"), ("ｷｬﾝｾﾙ", 70, "e"), ("理由付き", 80, "e"),
+COLUMNS = [("ライン", 130), ("端末ID", 70), ("ﾄｳﾛｸ", 70, "e"), ("続き行", 70, "e"), ("ｷｬﾝｾﾙ", 70, "e"), ("理由付き", 80, "e"),
            ("日数", 60, "e"), ("最初の記録", 170), ("最後の記録", 170)]
 
 
@@ -33,6 +33,8 @@ class TerminalsTab:
         self.count = ttk.Label(bar, text="", style="CardMuted.TLabel")
         self.count.pack(side="left", padx=12)
         ttk.Button(bar, text="保存先を開く", command=self.open_folder).pack(side="right")
+        ttk.Button(bar, text="端末IDマスタを直す", command=lambda: window.tab_settings.show_master()) \
+            .pack(side="right", padx=(0, 8))
         self.print_button = ttk.Button(bar, text="印刷", command=self.print)
         self.print_button.pack(side="right", padx=8)
         self.csv_button = ttk.Button(bar, text="この表をCSVに保存", command=self.export_table)
@@ -58,7 +60,8 @@ class TerminalsTab:
         self.table.tree.tag_configure("total", font=window.fonts.mono_bold, background=theme.PARENT)
         self.table.tree.tag_configure("current", foreground=theme.ACCENT, font=window.fonts.mono_bold)
         self.note = ttk.Label(self.frame, style="Muted.TLabel", wraplength=1100, justify="left",
-                              text="端末ID は日次ファイルの CZ列（詳細30項目の「端末ID」）。続き行（2梱包目以降）は端末ID が"
+                              text="ライン は「設定」の端末IDマスタで端末ID から引きます（マスタに無ければ端末ID のまま）。"
+                                   "端末ID は日次ファイルの CZ列（詳細30項目の「端末ID」）。続き行（2梱包目以降）は端末ID が"
                                    "空白なので、すぐ上の登録・キャンセルの行の端末ID に数えます。端末ID が空白の登録は「（空白）」。"
                                    "行をダブルクリック（または Enter）でも絞り込めます。")
 
@@ -81,16 +84,18 @@ class TerminalsTab:
         current = self.window.terminal
         lines, tags = [], []
         for t in self.items:
-            lines.append((t.terminal, t.registrations, t.continuations, t.cancels, t.reasoned, t.days,
+            lines.append((t.name, t.terminal, t.registrations, t.continuations, t.cancels, t.reasoned, t.days,
                           t.first_at or "—", t.last_at or "—"))
             tags.append(("current",) if t.terminal == current else ())
         totals = [sum(getattr(t, name) for t in self.items)
                   for name in ("registrations", "continuations", "cancels", "reasoned")]
-        lines.append(("合計", *totals, "", "", ""))
+        lines.append(("合計", "", *totals, "", "", ""))
         tags.append(("total",))
         self.table.set_rows(lines, tags)
+        unknown = [t.terminal for t in self.items if not t.line and t.terminal != "（空白）"]
         self.count.configure(text=f"{view.span_label}・{len(self.items)}台"
-                                  + (f"・いま 端末ID {current} で絞り込み中" if current else ""))
+                                  + (f"・いま {self.window.terminal_text(current)} で絞り込み中" if current else "")
+                                  + (f"・マスタに無い端末ID: {'、'.join(unknown)}" if unknown else ""))
         if current in [t.terminal for t in self.items]:
             self.table.select([t.terminal for t in self.items].index(current))
 
@@ -111,7 +116,7 @@ class TerminalsTab:
                                      input={"kind": kind})
         if not ok:
             return
-        lines = "\n".join(f"端末ID {t}: {rows}行  {path.name}" for t, path, rows in written)
+        lines = "\n".join(f"{self.window.terminal_text(t)}: {rows}行  {path.name}" for t, path, rows in written)
         folder = written[0][1].parent if written else ""
         self.window.say(f"{name}を{len(written)}つのCSVに分けて保存しました: {folder}")
         messagebox.showinfo(self.title, f"{name}を端末IDごとに {len(written)}つのCSVに分けて保存しました。\n"

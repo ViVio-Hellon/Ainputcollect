@@ -106,9 +106,9 @@ class 置き場所(unittest.TestCase):
         self.assertEqual(s.origins["log_dir"], "default")
         self.assertIn("読めませんでした", s.load_error)
 
-    def test_3つの置き場所と出どころを返す(self):
+    def test_4つの置き場所と出どころを返す(self):
         data = actions.settings_view()
-        self.assertEqual([p["key"] for p in data["places"]], ["source_dir", "export_dir", "log_dir"])
+        self.assertEqual([p["key"] for p in data["places"]], ["source_dir", "export_dir", "log_dir", "master_dir"])
         self.assertTrue(data["file"].endswith("settings.json"))
 
 

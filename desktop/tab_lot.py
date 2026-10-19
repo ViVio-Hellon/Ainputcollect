@@ -8,7 +8,7 @@ from app import actions
 from app_core.text_input import to_narrow_alnum
 
 from . import theme
-from .widgets import Table, sheet_columns
+from .widgets import WideTable
 
 
 class LotTab:
@@ -42,7 +42,10 @@ class LotTab:
                                text="ロットNOを入れて「探す」を押すと、取り込んだ期間の全部の日から、登録・キャンセル・"
                                     "2梱包目以降の行を新しい順に並べます。")
         self.empty.pack(fill="x", pady=12, ipady=16)
-        self.table = Table(self.frame, height=20)
+        from app.models import columns as C
+        from app.services.lot_history import HISTORY_COLUMNS
+        keep = [HISTORY_COLUMNS.index(c) for c in (1, C.COL_KUBUN, C.COL_LOT, C.COL_DATE, C.COL_TIME)]
+        self.table = WideTable(self.frame, keep=keep, height=18)   # SEQ・区分・ロットNO・日時 ＋ 12列ずつ
         self.table.tree.tag_configure("parent", font=window.fonts.mono_bold, background=theme.PARENT)
         self.table.tree.tag_configure("odd", background="#f7fafc")
 
@@ -75,19 +78,18 @@ class LotTab:
             self.summary.configure(text="")
             span = self.window.view.span_label if self.window.view and self.window.view.loaded else "取り込んだ期間"
             if terminal and data["all_blocks"]:
-                self.empty.configure(text=f"{data['keyword']} は端末ID {terminal} では見つかりません"
+                self.empty.configure(text=f"{data['keyword']} は{self.window.terminal_text(terminal)} では見つかりません"
                                           f"（全部の端末なら 登録 {data['all_blocks']}回）。上の「端末ID」で替えられます。")
             else:
                 self.empty.configure(text=f"{data['keyword']} は{span}の日次ファイルに見つかりません。")
             self.empty.pack(fill="x", pady=12, ipady=16)
             return
         self.empty.pack_forget()
-        where = (f"・端末ID {terminal} だけ（全部の端末なら {data['all_blocks']}回）" if terminal else "")
+        where = (f"・{self.window.terminal_text(terminal)} だけ（全部の端末なら {data['all_blocks']}回）" if terminal else "")
         self.summary.configure(text=f"登録 {data['blocks']}回・{data['count']}行（新しい順）{where}",
                                style="CardWarn.TLabel" if terminal else "CardMuted.TLabel")
-        self.table.set_columns(sheet_columns(data["header"]))
         tags = [("parent",) if r["parent"] else (("odd",) if r["block"] % 2 else ()) for r in data["rows"]]
-        self.table.set_rows([r["values"] for r in data["rows"]], tags)
+        self.table.set_data(data["header"], [r["values"] for r in data["rows"]], tags)
         self.table.pack(fill="both", expand=True, pady=(10, 0))
 
     def export(self) -> None:

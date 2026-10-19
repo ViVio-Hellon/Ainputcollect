@@ -31,8 +31,16 @@ def matches(terminal: str, wanted: str) -> bool:
     return not wanted or terminal == wanted
 
 
-def label(terminal: str) -> str:
-    return "全部の端末" if not terminal else f"端末 {terminal}"
+def label(terminal: str, line: str = "") -> str:
+    """「端末 I6（L-1）」。ライン名は端末IDマスタから（無ければ端末IDだけ）。"""
+    if not terminal:
+        return "全部の端末"
+    return f"端末 {terminal}（{line}）" if line else f"端末 {terminal}"
+
+
+def display(terminal: str, line: str = "") -> str:
+    """一覧に出す名前: ライン名（マスタに無ければ端末IDのまま）。"""
+    return line or terminal
 
 
 def day_rows(day: DaySheet) -> Iterator[tuple[int, str, bool]]:
@@ -61,13 +69,19 @@ class TerminalSummary:
     days: int = 0                # 記録のあった日次ファイルの数
     first_at: str = ""
     last_at: str = ""
+    line: str = ""               # 端末IDマスタのライン名（無ければ空）
+
+    @property
+    def name(self) -> str:
+        return display(self.terminal, self.line)
 
     @property
     def rows(self) -> int:
         return self.registrations + self.continuations + self.cancels
 
     def to_json(self) -> dict:
-        return {"terminal": self.terminal, "registrations": self.registrations,
+        return {"terminal": self.terminal, "line": self.line, "name": self.name,
+                "registrations": self.registrations,
                 "continuations": self.continuations, "cancels": self.cancels, "reasoned": self.reasoned,
                 "days": self.days, "first_at": self.first_at, "last_at": self.last_at, "rows": self.rows}
 

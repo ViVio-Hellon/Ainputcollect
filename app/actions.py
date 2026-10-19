@@ -12,6 +12,7 @@
 | 取込を始める | `start_import` | POST /api/month/load（VER2.2.0 から期間） |
 | カレンダーの印 | `file_dates` | （VER2.2.0 で追加） |
 | 端末IDごと | `terminal_view`・`export_by_terminal`・`print_terminals`（一覧・履歴・CSV・印刷は `terminal=` で絞る） | （VER2.3.0 で追加） |
+| 端末IDマスタ | `master_view`・`save_master`・`line_of` | （VER2.4.0 で追加） |
 | キャンセル一覧・理由付き登録 | `rows_view` | GET /api/cancels・/api/reasoned |
 | ロット履歴 | `lot` | GET /api/lot |
 | CSV に保存 | `export` | POST /api/export |
@@ -33,7 +34,9 @@ from typing import Optional
 from app import config
 from app.repositories import csv_store, source_files
 from app.models import columns as C
-from app.services import cancels, collect, lot_history, places, printing, state, terminals
+import dataclasses
+
+from app.services import cancels, collect, lot_history, places, printing, state, terminal_master, terminals
 from app_core import app_config, event_log, jobs, user_settings
 from app_core import event_rules as rule
 from app_core.logging_utils import get_logger
@@ -157,7 +160,7 @@ def state_view() -> StateView:
         loaded_at=datetime.fromtimestamp(result.loaded_at).strftime("%Y/%m/%d %H:%M"),
         cancel_count=found.events if found else 0,
         reasoned_count=reasoned.events if reasoned else 0,
-        days=days, changed=collect.changed_files(result, settings), terminals=state.terminal_summary())
+        days=days, changed=collect.changed_files(result, settings), terminals=terminal_view())
 
 
 # ------------------------------------------------------------------
@@ -189,13 +192,49 @@ def lot(keyword: object, terminal: str = "") -> lot_history.LotHistory:
 
 
 def terminal_view() -> list:
-    """端末IDごとの件数（list[terminals.TerminalSummary]）。取り込む前は空。"""
-    return state.terminal_summary()
+    """端末IDごとの件数（list[terminals.TerminalSummary]）。取り込む前は空。
+
+    ライン名は端末IDマスタから毎回引く（マスタを直したら、取り込み直さなくても変わる）。
+    """
+    master = terminal_master.load()
+    return [dataclasses.replace(t, line=master.line_of(t.terminal)) for t in state.terminal_summary()]
+
+
+def line_of(terminal: str) -> str:
+    """端末IDのライン名（マスタに無ければ空）。"""
+    return terminal_master.load().line_of(terminal) if terminal else ""
 
 
 def _terminal_part(terminal: str) -> str:
-    """ファイル名に付ける端末ID（_端末ID-HH）。全部なら付けない。"""
-    return f"_端末ID-{terminal}" if terminal else ""
+    """ファイル名に付ける端末ID（_端末ID-I6_L-1。ライン名はマスタにあれば）。全部なら付けない。"""
+    if not terminal:
+        return ""
+    line = line_of(terminal)
+    return f"_端末ID-{terminal}" + (f"_{line}" if line else "")
+
+
+# ------------------------------------------------------------------
+# 端末IDマスタ（「設定」の「端末IDマスタ」）
+# ------------------------------------------------------------------
+def master_view() -> dict:
+    """マスタの中身と、取り込んだデータにあってマスタに無い端末ID。"""
+    master = terminal_master.load()
+    data = master.to_json()
+    data["dir"] = str(config.load().master_dir)
+    data["bundled"] = str(terminal_master.bundled_path())
+    data["unknown"] = [t.terminal for t in state.terminal_summary()
+                       if t.terminal not in master.entries and t.terminal != terminals.BLANK]
+    return data
+
+
+def save_master(rows: list, stamp: str) -> dict:
+    """マスタを保存する。`rows` は [{id, name}]、`stamp` は読んだときの master_view()["stamp"]。"""
+    try:
+        terminal_master.save(rows, expected_stamp=stamp)
+    except terminal_master.MasterError as exc:
+        raise Refused(str(exc), code=exc.code) from exc
+    log.info("端末IDマスタを保存しました（%d台）", len(rows))
+    return master_view()
 
 
 def export_by_terminal(kind: str) -> list[tuple[str, Path, int]]:
@@ -248,18 +287,19 @@ def export(kind: str, no: str = "", terminal: str = "") -> tuple[Path, int]:
     return path, len(rows)
 
 
-TERMINAL_HEADERS = ["端末ID", "ﾄｳﾛｸ", "続き行", "ｷｬﾝｾﾙ", "理由付き登録", "日数", "最初の記録", "最後の記録"]
+TERMINAL_HEADERS = ["ライン", "端末ID", "ﾄｳﾛｸ", "続き行", "ｷｬﾝｾﾙ", "理由付き登録", "日数", "最初の記録", "最後の記録"]
 
 
 def _terminal_line(t) -> list[str]:
-    return [t.terminal, str(t.registrations), str(t.continuations), str(t.cancels), str(t.reasoned),
+    return [t.name, t.terminal, str(t.registrations), str(t.continuations), str(t.cancels), str(t.reasoned),
             str(t.days), t.first_at, t.last_at]
 
 
 def open_folder(which: str) -> Path:
     """エクスプローラーでフォルダーを開く（Windows のみ）。元フォルダは作らない（読むだけ）。"""
     settings = config.load()
-    folders = {"export": settings.export_dir, "log": settings.log_dir, "source": settings.source_dir}
+    folders = {"export": settings.export_dir, "log": settings.log_dir, "source": settings.source_dir,
+               "master": settings.master_dir}
     if which not in folders:
         raise Refused("開くフォルダーを選んでください。", code="which")
     folder = folders[which]
@@ -280,7 +320,8 @@ def open_folder(which: str) -> Path:
 def settings_view() -> dict:
     s = config.load()
     chosen = user_settings.load()
-    current = {"source_dir": s.source_dir, "export_dir": s.export_dir, "log_dir": s.log_dir}
+    current = {"source_dir": s.source_dir, "export_dir": s.export_dir, "log_dir": s.log_dir,
+               "master_dir": s.master_dir}
     rows = []
     for key, (label, env) in config.PLACES.items():
         origin = s.origins.get(key, "default")
@@ -479,7 +520,7 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
     if mode not in PRINT_MODES:
         raise Refused("印刷するものを選んでください。", code="mode")
     name = "キャンセル一覧" if kind == "cancels" else "理由付き登録"
-    month = result.span.label + (f"・{terminals.label(terminal)}" if terminal else "")
+    month = result.span.label + (f"・{terminals.label(terminal, line_of(terminal))}" if terminal else "")
     data = found.to_json()
     rows = data["rows"]
     if not rows:
@@ -535,7 +576,8 @@ def print_lot(keyword: object, terminal: str = "") -> Path:
     if not data["count"]:
         raise Refused(f"{data['keyword']} は見つかりません。先に「探す」で確かめてください。", code="empty")
     result = state.current()
-    month = (result.span.label if result else "") + (f"・{terminals.label(terminal)}" if terminal else "")
+    month = (result.span.label if result else "") + (f"・{terminals.label(terminal, line_of(terminal))}"
+                                                      if terminal else "")
     cols = lot_history.HISTORY_COLUMNS
     keep = [cols.index(c) for c in (1, C.COL_KUBUN, C.COL_LOT, C.COL_DATE, C.COL_TIME)]
     classes, last = [], 0
@@ -557,9 +599,9 @@ def print_terminals() -> Path:
         raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     items = terminal_view()
     lines = [_terminal_line(t) for t in items]
-    totals = [sum(int(line[i]) for line in lines) for i in range(1, 5)]
-    lines.append(["合計", *[str(n) for n in totals], "", "", ""])
-    body = printing.table(TERMINAL_HEADERS, lines, numeric={1, 2, 3, 4, 5}, nowrap={0, 6, 7},
+    totals = [sum(int(line[i]) for line in lines) for i in range(2, 6)]
+    lines.append(["合計", "", *[str(n) for n in totals], "", "", ""])
+    body = printing.table(TERMINAL_HEADERS, lines, numeric={2, 3, 4, 5, 6}, nowrap={0, 1, 7, 8},
                           row_classes=[""] * len(items) + ["parent"])
     return _write_print(f"端末IDごと_{result.span.key}",
                         printing.page(f"端末IDごと　{result.span.label}", f"{len(items)}台", body, landscape=False))

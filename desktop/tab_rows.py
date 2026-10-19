@@ -12,7 +12,7 @@ from typing import Optional
 from app import actions
 from app_core.text_input import to_narrow_alnum
 
-from .widgets import DetailPanel, Table, sheet_columns
+from .widgets import DetailPanel, Table, WideTable
 
 KINDS = {
     "cancels": {
@@ -100,7 +100,7 @@ class RowsTab:
         has = bool(self.data and count)
         for widget in (self.csv, self.sheet_button, self.print_button):
             widget.state(["!disabled"] if has else ["disabled"])
-        where = f"（端末ID {terminal}）" if terminal else ""
+        where = f"（{self.window.terminal_text(terminal)}）" if terminal else ""
         self.count.configure(text=f"{events}件・{count}行{where}" if self.data else "",
                              style="CardWarn.TLabel" if terminal else "CardMuted.TLabel")
         if not has:
@@ -109,7 +109,7 @@ class RowsTab:
                 text = "まだ取り込んでいません。「取込」で期間を選んでください。"
             elif terminal:
                 every = actions.rows_view(self.kind).events
-                text = (f"{view.span_label}の端末ID {terminal} には{self.title}の行がありません"
+                text = (f"{view.span_label}の{self.window.terminal_text(terminal)} には{self.title}の行がありません"
                         f"（全部の端末なら {every}件）。上の「端末ID」で替えられます。")
             else:
                 text = self.conf["none"].format(span=view.span_label or "この期間")
@@ -157,7 +157,7 @@ class RowsTab:
                 return
         self.table.select(-1)
         self.detail.show(None)
-        where = f"の端末ID {self.terminal} の行" if self.terminal else ""
+        where = f"の{self.window.terminal_text(self.terminal)} の行" if self.terminal else ""
         self.detail.warn(f"{value} は{self.title}{where}にありません。ロット履歴で探せます。")
 
     # -- 保存 ------------------------------------------------------------
@@ -193,11 +193,14 @@ class RowsTab:
         if not self.data:
             return
         top = tk.Toplevel(self.window.root)
-        where = f"・端末ID {self.terminal}" if self.terminal else ""
+        where = f"・{self.window.terminal_text(self.terminal)}" if self.terminal else ""
         top.title(f"{self.title}（格納シートと同じ表・{len(self.data['rows'])}件{where}）")
-        top.geometry("1200x520")
-        table = Table(top, height=20)
-        table.set_columns(sheet_columns(self.data["header"]))
-        table.set_rows([r["values"] for r in self.data["rows"]])
+        top.geometry("1200x560")
+        from app.models import columns as C
+        from app.services.cancels import STORE_COLUMNS
+        keep = [STORE_COLUMNS.index(c) for c in (C.COL_LOT, C.COL_DATE, C.COL_TIME)]
+        table = WideTable(top, keep=keep, height=20)          # ロットNO・年月日・時分秒 ＋ 12列ずつ（軽くする）
+        table.set_data(self.data["header"], [r["values"] for r in self.data["rows"]])
         table.pack(fill="both", expand=True, padx=8, pady=8)
+        self.sheet_table = table
 

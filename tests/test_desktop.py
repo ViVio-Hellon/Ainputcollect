@@ -236,6 +236,54 @@ class 窓(unittest.TestCase):
         finally:
             w.set_terminal("")
 
+    def test_e_格納シートと同じ表は列を区切って軽く見せる(self):
+        self.import_month()
+        tab = self.w.tab_cancels
+        tab.open_sheet()
+        table = tab.sheet_table
+        self.assertEqual(len(table.tree["columns"]), 3 + 12)       # ロットNO・年月日・時分秒 ＋ 12列
+        self.assertEqual(len(table.pages), 9)                        # 104列を12列ずつ
+        first = table.tree.heading("c0", "text")
+        self.assertIn("ロットNO", first)
+        table.show_page(1)
+        self.assertIn("ロットNO", table.tree.heading("c0", "text"))  # 決まった列は残る
+        self.assertEqual(table.row_count(), 3)
+        table.find_text.set("端末ID")
+        table.find()
+        headings = [table.tree.heading(c, "text") for c in table.tree["columns"]]
+        self.assertTrue(any("端末ID" in h for h in headings))
+        table.winfo_toplevel().destroy()
+        lot = self.w.tab_lot
+        lot.search("A000001")
+        self.assertEqual(len(lot.table.tree["columns"]), 5 + 12)    # SEQ・区分・ロットNO・日時 ＋ 12列
+
+    def test_f_端末IDマスタを設定で直すと端末ごとがライン名になる(self):
+        self.import_month()
+        page = self.w.tab_settings.master_page
+        self.w.tab_settings.show_master()
+        self.assertTrue(self.pump(lambda: page.loaded and not page.busy))
+        self.assertEqual(page.table.row_count(), 10)                 # アプリに入れてある最初のマスタ
+        self.assertIn("ID", page.unknown)                             # 取り込んだデータにあってマスタに無い
+        page.id_var.set("ｉｄ")
+        page.name_var.set("試しのライン")
+        page.put()
+        self.assertTrue(page.dirty)
+        self.assertEqual(page.table.row_count(), 11)
+        page.save()
+        self.assertTrue(self.pump(lambda: not page.busy and not page.dirty))
+        self.assertEqual([t.name for t in self.w.tab_terminals.items][0], "試しのライン")
+        self.assertEqual(self.w.tab_terminals.table.tree.item("0", "values")[:2], ("試しのライン", "ID"))
+        self.w.set_terminal("ID")
+        try:
+            self.assertIn("端末ID ID（試しのライン）", self.w.terminal_note.cget("text"))
+        finally:
+            self.w.set_terminal("")
+        page.id_var.set("ID")
+        page.remove()
+        page.save()
+        self.assertTrue(self.pump(lambda: not page.busy and not page.dirty))
+        self.assertEqual([t.name for t in self.w.tab_terminals.items][0], "ID")
+
     def test_8_取込中に閉じようとしたら確かめる(self):
         with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):
             with mock.patch.object(messagebox, "askyesno", lambda *a, **kw: False):

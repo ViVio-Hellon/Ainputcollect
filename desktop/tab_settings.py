@@ -1,4 +1,4 @@
-"""「設定」タブ ── 置き場所（元フォルダ・CSV の保存先・ログの置き場所）
+"""「設定」タブ ── 置き場所（元フォルダ・CSV の保存先・ログの置き場所・端末IDマスタの置き場所）と端末IDマスタ
 
 使えるかどうかの判断は `app/services/places.py`。共有フォルダーに届かないと確かめるのに
 数秒かかるので、確かめる・保存するは裏で動かし、窓は固めない。
@@ -13,7 +13,7 @@ from app import actions
 from app_core import ops
 
 LEVEL = {"ok": ("使えます", "Ok.TLabel"), "warn": ("注意", "Warn.TLabel"), "bad": ("使えません", "Bad.TLabel")}
-WHICH = {"source_dir": "source", "export_dir": "export", "log_dir": "log"}
+WHICH = {"source_dir": "source", "export_dir": "export", "log_dir": "log", "master_dir": "master"}
 
 
 class SettingsTab:
@@ -22,27 +22,44 @@ class SettingsTab:
     def __init__(self, window) -> None:
         self.window = window
         self.frame = ttk.Frame(window.notebook, padding=12)
+        self.sub = ttk.Notebook(self.frame)
+        self.sub.pack(fill="both", expand=True)
+        page = self.places_page = ttk.Frame(self.sub, padding=8)
+        from .master_page import MasterPage
+        self.master_page = MasterPage(window, self.sub)
+        self.sub.add(page, text="置き場所")
+        self.sub.add(self.master_page.frame, text="端末IDマスタ")
+        self.sub.bind("<<NotebookTabChanged>>", self._sub_changed)
         self.vars: dict[str, tk.StringVar] = {}
         self.checks: dict[str, ttk.Label] = {}
         self.nows: dict[str, ttk.Label] = {}
         self._busy = False
 
-        ttk.Label(self.frame, style="Muted.TLabel", wraplength=1100, justify="left",
+        ttk.Label(page, style="Muted.TLabel", wraplength=1100, justify="left",
                   text="空にすると既定（config/ainput.json の値・この端末の既定）を使います。「参照…」でフォルダーを選べます。"
                        "エクスプローラーの「パスのコピー」を貼り付けてもかまいません（引用符は取ります）。").pack(anchor="w")
-        self.problem = ttk.Label(self.frame, text="", style="Warn.TLabel", wraplength=1100, justify="left")
-        self.places = ttk.Frame(self.frame)
+        self.problem = ttk.Label(page, text="", style="Warn.TLabel", wraplength=1100, justify="left")
+        self.places = ttk.Frame(page)
         self.places.pack(fill="x", pady=(8, 0))
-        row = ttk.Frame(self.frame)
+        row = ttk.Frame(page)
         row.pack(fill="x", pady=(12, 0))
         self.check_button = ttk.Button(row, text="確かめる", command=self.check)
         self.check_button.pack(side="left")
         self.save_button = ttk.Button(row, text="保存", style="Primary.TButton", command=lambda: self.save())
         self.save_button.pack(side="left", padx=8)
         ttk.Button(row, text="既定に戻す", command=self.reset).pack(side="right")
-        self.file = ttk.Label(self.frame, text="", style="Muted.TLabel", wraplength=1100, justify="left")
+        self.file = ttk.Label(page, text="", style="Muted.TLabel", wraplength=1100, justify="left")
         self.file.pack(anchor="w", pady=(14, 0))
         self.load()
+
+    def _sub_changed(self, _event=None) -> None:
+        if self.sub.index(self.sub.select()) == 1:
+            ops.remember("設定: 端末IDマスタ")
+            self.master_page.shown()
+
+    def show_master(self) -> None:
+        self.window.show_tab(self)
+        self.sub.select(self.master_page.frame)
 
     # -- 描く ------------------------------------------------------------
     def load(self) -> None:
@@ -50,8 +67,8 @@ class SettingsTab:
         for child in self.places.winfo_children():
             child.destroy()
         for p in data["places"]:
-            box = ttk.LabelFrame(self.places, text=p["label"], style="Card.TLabelframe", padding=10)
-            box.pack(fill="x", pady=4)
+            box = ttk.LabelFrame(self.places, text=p["label"], style="Card.TLabelframe", padding=(10, 6))
+            box.pack(fill="x", pady=3)
             var = self.vars.get(p["key"]) or tk.StringVar()
             var.set(p["value"])
             self.vars[p["key"]] = var
@@ -163,11 +180,12 @@ class SettingsTab:
             messagebox.showinfo(self.title, text, parent=self.window.root)
             self.window.refresh()
             self.window.tab_logs.dirty()
+            self.master_page.loaded = False          # 端末IDマスタの置き場所が変わったかもしれない
 
         self._run(label, lambda: actions.save_places(values, force=force, reset=reset), done,
                   input={"values": values, "force": force, "reset": reset})
 
     def reset(self) -> None:
-        if messagebox.askyesno(self.title, "3つの置き場所を既定（config/ainput.json の値・この端末の既定）に戻しますか？",
+        if messagebox.askyesno(self.title, "4つの置き場所を既定（config/ainput.json の値・この端末の既定）に戻しますか？",
                                parent=self.window.root):
             self.save(reset=True)

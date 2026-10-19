@@ -12,12 +12,13 @@
 | register_text | "ﾄｳﾛｸ" | 区分（B列）がこれ（後ろの空白は除く）で理由（DB列）が入った行を「理由付き登録」に集める（Q16） |
 | export_dir | （なし） | CSV の保存先。空ならドキュメントの下の「アイカス実績照会」 |
 | log_dir | （なし） | 出来事の記録（ログ）の置き場所。空ならこの端末の `%LOCALAPPDATA%\\AinputCollect\\logs` |
+| master_dir | （なし） | 端末IDマスタ（端末IDマスタ.csv）の置き場所。空ならアプリの `config` フォルダー（VER2.4.0） |
 
 VBA の PATH_DEST_FILE（AllReports.xlsx）と WORKBOOK_NAME は使わない（集約ファイルを作らないため）。
 
-【置き場所の決まり方】（元フォルダ・CSV の保存先・ログの置き場所の3つ）
+【置き場所の決まり方】（元フォルダ・CSV の保存先・ログの置き場所・端末IDマスタの置き場所の4つ）
 
-    1. 環境変数 AINPUT_SOURCE_DIR / AINPUT_EXPORT_DIR / AINPUT_LOG_DIR（試験・並行運用用）
+    1. 環境変数 AINPUT_SOURCE_DIR / AINPUT_EXPORT_DIR / AINPUT_LOG_DIR / AINPUT_MASTER_DIR（試験・並行運用用）
     2. 「設定」の画面で決めた値（この端末・この利用者だけ。`app_core/user_settings.py`）
     3. config/ainput.json の値（全端末の既定）
     4. このファイルの既定値
@@ -43,6 +44,7 @@ _DEFAULTS: dict[str, Any] = {
     "register_text": "ﾄｳﾛｸ",
     "export_dir": "",
     "log_dir": "",
+    "master_dir": "",
 }
 
 #: 画面で変えられる置き場所と、その呼び名・差し替える環境変数
@@ -50,6 +52,7 @@ PLACES = {
     "source_dir": ("元フォルダ（日次ファイルの置き場所）", "AINPUT_SOURCE_DIR"),
     "export_dir": ("CSV の保存先", "AINPUT_EXPORT_DIR"),
     "log_dir": ("ログの置き場所", "AINPUT_LOG_DIR"),
+    "master_dir": ("端末IDマスタの置き場所", "AINPUT_MASTER_DIR"),
 }
 ORIGIN_LABELS = {"env": "環境変数", "user": "この端末の設定",
                  "file": "config/ainput.json", "default": "既定"}
@@ -64,6 +67,7 @@ class Settings:
     export_dir: Path
     register_text: str = "ﾄｳﾛｸ"
     log_dir: Path = Path()
+    master_dir: Path = Path()
     load_error: str = ""
     #: それぞれの置き場所がどこで決まったか（env / user / file / default）
     origins: dict = field(default_factory=dict)
@@ -89,11 +93,18 @@ def default_log_dir() -> Path:
     return app_config.local_dir("logs")
 
 
+def default_master_dir() -> Path:
+    """端末IDマスタの既定の置き場所（アプリの config。最初の10台はここに入れてある）。"""
+    return app_config.APP_ROOT / "config"
+
+
 def _builtin_default(key: str) -> Path:
     if key == "export_dir":
         return default_export_dir()
     if key == "log_dir":
         return default_log_dir()
+    if key == "master_dir":
+        return default_master_dir()
     return _resolve_dir(_DEFAULTS[key])
 
 
@@ -141,6 +152,7 @@ def load() -> Settings:
         register_text=values["register_text"],
         export_dir=places["export_dir"],
         log_dir=places["log_dir"],
+        master_dir=places["master_dir"],
         load_error=error,
         origins=origins,
         defaults=defaults,
@@ -154,6 +166,7 @@ def describe() -> str:
         f"対象ファイル  : {s.file_prefix}YYYYMM*.xlsx / シート「{s.sheet_name}」",
         f"CSV の保存先  : {s.export_dir}",
         f"ログの置き場所: {s.log_dir}",
+        f"端末IDマスタ  : {s.master_dir}",
         f"この端末の設定: {user_settings.path()}",
     ]
     if s.load_error:

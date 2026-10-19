@@ -16,3 +16,6 @@ test-results/
 .DS_Store
 Thumbs.db
 *.log
+
+# 端末IDマスタ（最初の10台。アプリに入れて配る）
+!config/端末IDマスタ.csv

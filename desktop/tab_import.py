@@ -101,7 +101,7 @@ class ImportTab:
         grid.pack(fill="x", pady=(6, 0))
         self.place_labels = [labeled_value(grid, i, label, "—", style_prefix="Card")
                              for i, label in enumerate(("元フォルダ（読むだけ）", "対象ファイル", "CSV の保存先",
-                                                        "ログの置き場所"))]
+                                                        "ログの置き場所", "端末IDマスタ"))]
 
     # -- 期間 ------------------------------------------------------------
     def set_span(self, start: date, end: date) -> None:
@@ -162,7 +162,7 @@ class ImportTab:
     def refresh(self, view: actions.StateView) -> None:
         s = view.settings
         texts = (str(s.source_dir), f"{s.file_prefix}YYYYMMDD*.xlsx（シート「{s.sheet_name}」）",
-                 str(s.export_dir), str(s.log_dir))
+                 str(s.export_dir), str(s.log_dir), str(s.master_dir / "端末IDマスタ.csv"))
         for label, text in zip(self.place_labels, texts):
             label.configure(text=text)
         if view.loaded:

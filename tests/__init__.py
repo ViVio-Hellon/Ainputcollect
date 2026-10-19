@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 TMP = Path(tempfile.mkdtemp(prefix="ainput-test-"))
 os.environ["AINPUT_LOCAL_DIR"] = str(TMP / "local")
 os.environ["AINPUT_EXPORT_DIR"] = str(TMP / "export")
+os.environ["AINPUT_MASTER_DIR"] = str(TMP / "master")      # アプリの config/端末IDマスタ.csv を書き換えない
 os.environ["AINPUT_QUIET"] = "1"
 os.environ.pop("AINPUT_SOURCE_DIR", None)
 sys.dont_write_bytecode = True

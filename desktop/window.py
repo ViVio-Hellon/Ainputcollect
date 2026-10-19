@@ -29,6 +29,7 @@ class MainWindow:
         self.background = Background(root)
         self.view: Optional[actions.StateView] = None
         self.terminal = ""                 # 端末IDの絞り込み（"" は全部の端末）
+        self._lines: dict = {}             # 端末ID → ライン名（端末IDマスタ）
         self._terminal_keys: list[str] = [""]
         root.title(self.title())
         root.minsize(960, 640)
@@ -103,13 +104,16 @@ class MainWindow:
         if self.terminal not in keys:
             self.terminal = ""
         self._terminal_keys = keys
-        values = ["全部の端末"] + [f"{t.terminal:<6} ﾄｳﾛｸ {t.registrations}・ｷｬﾝｾﾙ {t.cancels}・理由付き {t.reasoned}"
+        self._lines = {t.terminal: t.line for t in view.terminals}
+        values = ["全部の端末"] + [f"{t.name}（{t.terminal}）  ﾄｳﾛｸ {t.registrations}・ｷｬﾝｾﾙ {t.cancels}・理由付き {t.reasoned}"
+                                   if t.line else
+                                   f"{t.terminal}  ﾄｳﾛｸ {t.registrations}・ｷｬﾝｾﾙ {t.cancels}・理由付き {t.reasoned}"
                                    for t in view.terminals]
         self.terminal_box.configure(values=values)
         self.terminal_box.current(keys.index(self.terminal))
         self.terminal_clear.state(["!disabled"] if self.terminal else ["disabled"])
         self.terminal_note.configure(
-            text=(f"キャンセル一覧・理由付き登録・ロット履歴を、端末ID {self.terminal} の行だけにしています"
+            text=(f"キャンセル一覧・理由付き登録・ロット履歴を、{self.terminal_text(self.terminal)} の行だけにしています"
                   if self.terminal else "選ぶと、キャンセル一覧・理由付き登録・ロット履歴をその端末IDの行だけにします"),
             style="CardWarn.TLabel" if self.terminal else "CardMuted.TLabel")
         self.filter_strip.pack(fill="x", padx=12, pady=(8, 0), before=self.notebook)
@@ -124,7 +128,12 @@ class MainWindow:
         self._paint_filter()
         for tab in (self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_lot):
             tab.refresh(self.view)
-        self.say(f"端末ID {terminal} の行だけにしました" if terminal else "全部の端末に戻しました")
+        self.say(f"{self.terminal_text(terminal)} の行だけにしました" if terminal else "全部の端末に戻しました")
+
+    def terminal_text(self, terminal: str) -> str:
+        """「端末ID I6（L-1）」。ライン名は端末IDマスタから（無ければ端末IDだけ）。"""
+        line = getattr(self, "_lines", {}).get(terminal, "")
+        return f"端末ID {terminal}（{line}）" if line else f"端末ID {terminal}"
 
     def current_screen(self) -> str:
         try:

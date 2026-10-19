@@ -136,6 +136,122 @@ def sheet_columns(header: dict) -> list[tuple]:
     return columns
 
 
+class WideTable(ttk.Frame):
+    """列の多い表（格納シートと同じ表 107列・ロット履歴 85列）を、軽く見せる。
+
+    Treeview は横に長いと、スクロールのたびに全部の列を描き直すので重い（107列で15列の約10倍）。
+    そこで、**決まった列（ロットNO・日時など）＋ 12列ずつ**を見せ、◀ ▶・一覧・「列を探す」で切り替える。
+    行の色（tag）は切り替えても残る。
+    """
+
+    def __init__(self, master: tk.Misc, *, keep: Sequence[int] = (), per_page: int = 12, height: int = 18,
+                 on_select: Optional[Callable[[int], None]] = None) -> None:
+        super().__init__(master)
+        self.keep = list(keep)
+        self.per_page = per_page
+        self.header: dict = {"top": [], "names": [], "letters": []}
+        self.rows: list = []
+        self.tags: Optional[list] = None
+        self.pages: list[list[int]] = []
+        self.page = 0
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", pady=(0, 6))
+        ttk.Label(bar, text="列").pack(side="left")
+        self.prev = ttk.Button(bar, text="◀", width=3, style="Small.TButton", command=lambda: self.show_page(self.page - 1))
+        self.prev.pack(side="left", padx=(6, 2))
+        self.pick = ttk.Combobox(bar, state="readonly", width=46)
+        self.pick.pack(side="left")
+        self.pick.bind("<<ComboboxSelected>>", lambda e: self.show_page(self.pick.current()))
+        self.next = ttk.Button(bar, text="▶", width=3, style="Small.TButton", command=lambda: self.show_page(self.page + 1))
+        self.next.pack(side="left", padx=(2, 12))
+        ttk.Label(bar, text="列を探す").pack(side="left")
+        self.find_text = tk.StringVar()
+        find = ttk.Entry(bar, textvariable=self.find_text, width=14)
+        find.pack(side="left", padx=6)
+        find.bind("<Return>", lambda e: self.find())
+        ttk.Button(bar, text="探す", command=self.find).pack(side="left")
+        self.note = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.note.pack(side="left", padx=10)
+        self.table = Table(self, height=height, on_select=on_select)
+        self.table.pack(fill="both", expand=True)
+        self.tree = self.table.tree
+        self.bind_all_keys()
+
+    def bind_all_keys(self) -> None:
+        for widget in (self.tree,):
+            widget.bind("<Control-Right>", lambda e: self.show_page(self.page + 1))
+            widget.bind("<Control-Left>", lambda e: self.show_page(self.page - 1))
+
+    # -- 中身 -------------------------------------------------------------
+    def set_data(self, header: dict, rows: list, tags: Optional[list] = None) -> None:
+        self.header, self.rows, self.tags = header, rows, tags
+        others = [i for i in range(len(header["names"])) if i not in self.keep]
+        self.pages = [others[i:i + self.per_page] for i in range(0, len(others), self.per_page)] or [[]]
+        tops = self._tops()
+        labels = []
+        for cols in self.pages:
+            if not cols:
+                labels.append("—")
+                continue
+            letters = header["letters"]
+            groups = []
+            for c in cols:
+                name = tops[c] if c < len(tops) else ""
+                if name and name not in groups:
+                    groups.append(name)
+            text = "・".join(groups[:3]) + ("…" if len(groups) > 3 else "")
+            labels.append(f"{letters[cols[0]]}〜{letters[cols[-1]]}  {text}".rstrip())
+        self.pick.configure(values=labels)
+        self.show_page(min(self.page, len(self.pages) - 1))
+
+    def _tops(self) -> list[str]:
+        tops: list[str] = []
+        for cell in self.header["top"]:
+            tops.extend([cell["text"]] * max(1, int(cell.get("span", 1) or 1)))
+        return tops
+
+    def show_page(self, page: int) -> None:
+        if not self.pages:
+            return
+        self.page = max(0, min(page, len(self.pages) - 1))
+        cols = self.keep + self.pages[self.page]
+        every = sheet_columns(self.header)
+        selected = self.table.selected()
+        self.table.set_columns([every[c] for c in cols])
+        self.table.set_rows([[row[c] if c < len(row) else "" for c in cols] for row in self.rows], self.tags)
+        if selected >= 0:
+            self.table.select(selected)
+        self.pick.current(self.page)
+        self.prev.state(["!disabled"] if self.page > 0 else ["disabled"])
+        self.next.state(["!disabled"] if self.page < len(self.pages) - 1 else ["disabled"])
+        total = len(self.header["names"])
+        self.note.configure(text=f"{self.page + 1} / {len(self.pages)}（全部で{total}列。Ctrl+← → でも替わる）")
+
+    def find(self) -> None:
+        word = self.find_text.get().strip()
+        if not word:
+            return
+        tops = self._tops()
+        names, letters = self.header["names"], self.header["letters"]
+        for page, cols in enumerate(self.pages):
+            for c in cols:
+                text = f"{tops[c] if c < len(tops) else ''} {names[c]} {letters[c]}"
+                if word.upper() in text.upper():
+                    self.show_page(page)
+                    return
+        self.note.configure(text=f"「{word}」の列はありません")
+
+    # Table と同じ呼び方
+    def selected(self) -> int:
+        return self.table.selected()
+
+    def select(self, index: int, *, notify: bool = False) -> None:
+        self.table.select(index, notify=notify)
+
+    def row_count(self) -> int:
+        return self.table.row_count()
+
+
 # ------------------------------------------------------------------
 # スクロールする枠
 # ------------------------------------------------------------------
