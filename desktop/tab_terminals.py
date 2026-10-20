@@ -30,6 +30,8 @@ class TerminalsTab:
         bar.pack(fill="x")
         self.pick_button = ttk.Button(bar, text="この端末で絞り込む", style="Primary.TButton", command=self.pick)
         self.pick_button.pack(side="left")
+        self.sheet_button = ttk.Button(bar, text="この端末の格納シート（全部の行）を見る", command=self.show_sheet)
+        self.sheet_button.pack(side="left", padx=(8, 0))
         self.count = ttk.Label(bar, text="", style="CardMuted.TLabel")
         self.count.pack(side="left", padx=12)
         ttk.Button(bar, text="保存先を開く", command=self.open_folder).pack(side="right")
@@ -45,7 +47,7 @@ class TerminalsTab:
         ttk.Label(split, text="端末ごとにCSVに分けて保存", style="Card.TLabel", font=window.fonts.bold) \
             .pack(side="left")
         self.split_buttons = []
-        for kind in ("cancels", "reasoned"):
+        for kind in ("cancels", "reasoned", "all"):
             button = ttk.Button(split, text=actions.KIND_NAMES[kind], command=lambda k=kind: self.export_split(k))
             button.pack(side="left", padx=(8, 0))
             self.split_buttons.append(button)
@@ -69,7 +71,7 @@ class TerminalsTab:
     def refresh(self, view) -> None:
         self.items = list(view.terminals or []) if view and view.loaded else []
         loaded = bool(view and view.loaded)
-        for widget in (self.pick_button, self.csv_button, self.print_button, *self.split_buttons):
+        for widget in (self.pick_button, self.sheet_button, self.csv_button, self.print_button, *self.split_buttons):
             widget.state(["!disabled"] if self.items else ["disabled"])
         self.window.set_tab_title(self, f"{self.title} ({len(self.items)})" if loaded else self.title)
         if not loaded:
@@ -109,6 +111,15 @@ class TerminalsTab:
             messagebox.showinfo(self.title, "表から端末IDを1つ選んでください。", parent=self.window.root)
             return
         self.window.set_terminal(self.items[index].terminal)
+
+    def show_sheet(self) -> None:
+        """選んだ端末で絞り込んで、格納シート（全部の行）を開く。合計の行なら全部の端末。"""
+        index = self.table.selected()
+        if 0 <= index < len(self.items):
+            self.window.set_terminal(self.items[index].terminal)
+        elif index == len(self.items):
+            self.window.set_terminal("")
+        self.window.show_tab(self.window.tab_sheet)
 
     def export_split(self, kind: str) -> None:
         name = actions.KIND_NAMES[kind]

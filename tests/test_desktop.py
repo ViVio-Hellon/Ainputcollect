@@ -284,6 +284,38 @@ class 窓(unittest.TestCase):
         self.assertTrue(self.pump(lambda: not page.busy and not page.dirty))
         self.assertEqual([t.name for t in self.w.tab_terminals.items][0], "ID")
 
+    def test_g_格納シート全部の行を端末IDで絞る(self):
+        self.import_month()
+        w = self.w
+        tab = w.tab_sheet
+        self.assertTrue(tab.dirty)                                   # 開くまで作らない
+        w.show_tab(tab)
+        self.root.update()
+        self.assertFalse(tab.dirty)
+        self.assertEqual(tab.table.row_count(), 9)                   # 7月分の全部の行（X 行を除く）
+        self.assertEqual(self.tab_text(tab), "格納シート（全部） (9)")
+        self.assertIn("ﾄｳﾛｸ", tab.count.cget("text"))
+        self.assertIn("端末（ライン）", tab.table.tree.heading("c0", "text"))
+        try:
+            w.set_terminal("ID")
+            self.assertEqual(tab.table.row_count(), 2)              # ID のキャンセルとその続きの行
+            self.assertIn("端末ID ID", tab.count.cget("text"))
+            values = [tab.table.tree.item(i, "values")[0] for i in tab.table.tree.get_children()]
+            self.assertEqual(set(values), {"ID"})
+        finally:
+            w.set_terminal("")
+        self.assertEqual(tab.table.row_count(), 9)
+        w.show_tab(w.tab_terminals)
+        w.tab_terminals.table.select(0)
+        w.tab_terminals.show_sheet()
+        self.root.update()
+        try:
+            self.assertEqual(w.terminal, "ID")
+            self.assertEqual(w.current_screen(), "格納シート")
+            self.assertEqual(tab.table.row_count(), 2)
+        finally:
+            w.set_terminal("")
+
     def test_8_取込中に閉じようとしたら確かめる(self):
         with mock.patch.object(jobs.JobRegistry, "busy_labels", lambda self: ["2024年07月分の取込"]):
             with mock.patch.object(messagebox, "askyesno", lambda *a, **kw: False):

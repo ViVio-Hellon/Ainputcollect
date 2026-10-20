@@ -33,6 +33,27 @@ def current() -> Optional[collect.CollectResult]:
         return _result
 
 
+_all_rows: Optional[cancels.CancelList] = None
+_all_for: Optional[collect.CollectResult] = None
+
+
+def all_rows() -> Optional[cancels.CancelList]:
+    """格納シート（全部の行）。行が多いので、初めて見るときに作って覚えておく。取り込む前は None。"""
+    global _all_rows, _all_for
+    result = current()
+    if result is None:
+        return None
+    with _lock:
+        if _all_for is result and _all_rows is not None:
+            return _all_rows
+    settings = config.load()
+    built = cancels.extract_all(result, settings.cancel_text, settings.register_text)
+    with _lock:
+        if _result is result:
+            _all_rows, _all_for = built, result
+    return built
+
+
 def cancel_list() -> Optional[cancels.CancelList]:
     with _lock:
         return _cancels

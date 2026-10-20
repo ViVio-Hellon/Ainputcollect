@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app import actions
 from app.services import collect, state, terminals
-from app_core import jobs
+from app_core import jobs, ops
 from tests import _xlsx_factory as F
 from tests.test_collect import settings_for
 
@@ -102,6 +102,28 @@ class 端末IDで絞る(unittest.TestCase):
         text = path.read_text(encoding="utf-8-sig")
         self.assertIn("端末ID,ﾄｳﾛｸ,続き行,ｷｬﾝｾﾙ,理由付き登録,日数,最初の記録,最後の記録", text)
         self.assertIn("HH,1,2,1,0,1,", text)
+
+    def test_格納シートは区分に関係なく全部の行_端末IDで絞れる(self):
+        every = actions.rows_view("all")
+        self.assertEqual([(r.row_no, r.lot, r.kind, r.terminal) for r in every.rows], [
+            (6, "A000001", "register", "HH"), (7, "A000001", "continued", "HH"), (8, "A000001", "continued", "HH"),
+            (9, "B000002", "register", "ID"), (10, "A000001", "cancel", "HH"), (11, "A000001", "reasoned", "ID"),
+            (12, "A000001", "continued", "ID"), (6, "B000002", "cancel", "ID"), (7, "C000003", "register", "（空白）")])
+        hh = actions.rows_view("all", "HH")
+        self.assertEqual([r.row_no for r in hh.rows], [6, 7, 8, 10])          # 続きの行も1行目の端末で入る
+        self.assertEqual({r.values[1] for r in hh.rows}, {"A000001"})          # ロットNO 空欄は埋める
+        path, rows = actions.export("all", terminal="HH")
+        self.assertEqual(rows, 4)
+        self.assertTrue(path.name.startswith("格納シート_202407_端末ID-HH_"))
+        written = actions.export_by_terminal("all")
+        self.assertEqual([(t, n) for t, _p, n in written], [("HH", 4), ("ID", 4), ("（空白）", 1)])
+        with self.assertRaises(ops.Refused):
+            actions.print_rows("all", "list")
+        opened = []
+        from unittest import mock
+        with mock.patch.object(actions, "print_opener", opened.append):
+            actions.print_rows("all", "sheet", terminal="HH")
+        self.assertTrue(opened[0].name.startswith("格納シート_202407_端末ID-HH"))
 
     def test_印刷に端末IDが入る(self):
         opened = []

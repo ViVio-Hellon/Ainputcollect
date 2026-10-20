@@ -166,11 +166,12 @@ def state_view() -> StateView:
 # ------------------------------------------------------------------
 # キャンセル一覧・理由付き登録・ロット履歴
 # ------------------------------------------------------------------
-KIND_NAMES = {"cancels": "キャンセル一覧", "reasoned": "理由付き登録"}
+KIND_NAMES = {"cancels": "キャンセル一覧", "reasoned": "理由付き登録", "all": "格納シート"}
 
 
 def rows_view(kind: str, terminal: str = "") -> Optional[cancels.CancelList]:
-    """"cancels"（キャンセル一覧）か "reasoned"（理由付き登録）。取り込む前は None。
+    """"cancels"（キャンセル一覧）・"reasoned"（理由付き登録）・"all"（格納シート＝取り込んだ全部の行）。
+    取り込む前は None。
 
     `terminal` を渡すと、その端末IDの行だけにする（"" は全部の端末）。
     """
@@ -178,6 +179,8 @@ def rows_view(kind: str, terminal: str = "") -> Optional[cancels.CancelList]:
         found = state.cancel_list()
     elif kind == "reasoned":
         found = state.reasoned_list()
+    elif kind == "all":
+        found = state.all_rows()
     else:
         raise ValueError(kind)
     return found.only(terminal) if found is not None else None
@@ -262,7 +265,7 @@ def export(kind: str, no: str = "", terminal: str = "") -> tuple[Path, int]:
     if result is None:
         raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     settings = config.load()
-    if kind in ("cancels", "reasoned"):
+    if kind in KIND_NAMES:
         found = rows_view(kind, terminal)
         header = found.header.to_json()
         rows = [r.values for r in found.rows]
@@ -519,7 +522,9 @@ def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Pat
         raise Refused("先に「取込」で期間を選んで取り込んでください。", code="not_loaded")
     if mode not in PRINT_MODES:
         raise Refused("印刷するものを選んでください。", code="mode")
-    name = "キャンセル一覧" if kind == "cancels" else "理由付き登録"
+    name = KIND_NAMES.get(kind, kind)
+    if kind == "all" and mode != "sheet":
+        raise Refused("格納シートは「シートと同じ表」だけ印刷できます。", code="mode")
     month = result.span.label + (f"・{terminals.label(terminal, line_of(terminal))}" if terminal else "")
     data = found.to_json()
     rows = data["rows"]

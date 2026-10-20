@@ -50,15 +50,17 @@ class MainWindow:
         from .tab_lot import LotTab
         from .tab_rows import RowsTab
         from .tab_settings import SettingsTab
+        from .tab_sheet import SheetTab
         from .tab_terminals import TerminalsTab
         self.tab_import = ImportTab(self)
         self.tab_terminals = TerminalsTab(self)
         self.tab_cancels = RowsTab(self, "cancels")
         self.tab_reasoned = RowsTab(self, "reasoned")
+        self.tab_sheet = SheetTab(self)
         self.tab_lot = LotTab(self)
         self.tab_settings = SettingsTab(self)
         self.tab_logs = LogsTab(self)
-        self.tabs = [self.tab_import, self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_lot,
+        self.tabs = [self.tab_import, self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_sheet, self.tab_lot,
                      self.tab_settings, self.tab_logs]
         for tab in self.tabs:
             self.notebook.add(tab.frame, text=tab.title)
@@ -113,8 +115,8 @@ class MainWindow:
         self.terminal_box.current(keys.index(self.terminal))
         self.terminal_clear.state(["!disabled"] if self.terminal else ["disabled"])
         self.terminal_note.configure(
-            text=(f"キャンセル一覧・理由付き登録・ロット履歴を、{self.terminal_text(self.terminal)} の行だけにしています"
-                  if self.terminal else "選ぶと、キャンセル一覧・理由付き登録・ロット履歴をその端末IDの行だけにします"),
+            text=(f"キャンセル一覧・理由付き登録・格納シート・ロット履歴を、{self.terminal_text(self.terminal)} の行だけにしています"
+                  if self.terminal else "選ぶと、キャンセル一覧・理由付き登録・格納シート（全部の行）・ロット履歴をその端末IDの行だけにします"),
             style="CardWarn.TLabel" if self.terminal else "CardMuted.TLabel")
         self.filter_strip.pack(fill="x", padx=12, pady=(8, 0), before=self.notebook)
 
@@ -126,9 +128,13 @@ class MainWindow:
         self.terminal = terminal
         ops.remember(f"端末ID: {terminal or '全部'}")
         self._paint_filter()
-        for tab in (self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_lot):
+        for tab in (self.tab_terminals, self.tab_cancels, self.tab_reasoned, self.tab_sheet, self.tab_lot):
             tab.refresh(self.view)
         self.say(f"{self.terminal_text(terminal)} の行だけにしました" if terminal else "全部の端末に戻しました")
+
+    def lines_for(self) -> dict:
+        """端末ID → ライン名（端末IDマスタ。取り込んだ端末だけ）。"""
+        return dict(getattr(self, "_lines", {}))
 
     def terminal_text(self, terminal: str) -> str:
         """「端末ID I6（L-1）」。ライン名は端末IDマスタから（無ければ端末IDだけ）。"""

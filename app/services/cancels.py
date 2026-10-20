@@ -70,6 +70,8 @@ class CancelRow:
     #: 続きの行: 1行目の年月日・時分秒
     parent_date: str = ""
     parent_time: str = ""
+    #: 格納シート（全部の行）だけ: 行の種類（register / reasoned / cancel / continued / other）
+    kind: str = ""
 
     @property
     def at(self) -> str:
@@ -95,7 +97,7 @@ class CancelRow:
                 "reason": self.values[STORE_COLUMNS.index(C.COL_REASON)],
                 "after_cancel": self.after_cancel, "terminal": self.terminal,
                 "pack": self.pack, "packs": self.packs,
-                "pack_label": f"{self.pack}/{self.packs}",
+                "pack_label": f"{self.pack}/{self.packs}", "kind": self.kind,
                 "detail": self.detail}
 
 
@@ -158,7 +160,33 @@ def extract_reasoned(result: CollectResult, register_text: str = "ﾄｳﾛｸ",
     return found
 
 
-def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = None) -> CancelList:
+KIND_LABELS = {"register": "ﾄｳﾛｸ", "reasoned": "理由付き登録", "cancel": "ｷｬﾝｾﾙ", "continued": "続きの行",
+               "other": "そのほか"}
+
+
+def extract_all(result: CollectResult, cancel_text: str, register_text: str = "ﾄｳﾛｸ") -> CancelList:
+    """格納シート（全部の行）: キャンセル・理由付き登録に関係なく、取り込んだ全部の行（VER2.5.0）。
+
+    `X` の行（データなしの日の印）だけ除く。ロットNO 空欄の行は上の行と同じロット（ほかの一覧と同じ決まり）。
+    詳細30項目は作らない（行が多いので軽くする）。行の種類は `kind`。
+    """
+    found = _pick(result, lambda kubun, _reason: formats.raw_text(kubun) != "X", with_detail=False)
+    reason_col = STORE_COLUMNS.index(C.COL_REASON)
+    for row in found.rows:
+        kubun = row.values[0]
+        if not row.is_first:
+            row.kind = "continued"
+        elif kubun == formats.raw_text(cancel_text):
+            row.kind = "cancel"
+        elif kubun.strip() == register_text:
+            row.kind = "reasoned" if row.values[reason_col].strip() else "register"
+        else:
+            row.kind = "other"
+    return found
+
+
+def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = None,
+          with_detail: bool = True) -> CancelList:
     """`match(区分, 理由)` に合う行と、そのすぐ下に続くロットNO 空欄の行（同じロット）を集める。"""
     first = result.header_sheet()
     header = headers.build(first.sheet if first else None, STORE_COLUMNS)
@@ -196,7 +224,7 @@ def _pick(result: CollectResult, match, *, relabel: "dict[str, str] | None" = No
                 index=len(rows), sheet_name=day.sheet_name, file_name=day.file_name,
                 row_no=row_no, lot=owner_lot,
                 values=[cell_text(col, value_of(col)) for col in STORE_COLUMNS],
-                detail=_relabel(detail.build(shown), relabel),
+                detail=_relabel(detail.build(shown), relabel) if with_detail else [],
                 terminal=terminals.key_of(shown(C.COL_TERMINAL)))
             if blank:
                 row.values[lot_col] = owner_lot          # 空欄のロットNO を上の行のもので埋める
