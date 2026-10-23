@@ -5,11 +5,22 @@ ViVio-Hellon/vba-daily-report-python-migration の `nippou/services/event_log.py
 
 【置き場所】
 「設定」の**ログの置き場所**（`app/config.py` の log_dir）。決めていなければ
-この端末の `%LOCALAPPDATA%\\AinputCollect\\logs`。ファイルは**端末ごと・日ごと**に分ける:
+この端末の `%LOCALAPPDATA%\\AinputCollect\\logs`。
 
-    出来事_2026-10-16_PC-L1.jsonl     1行が1件（JSON）
-    なぜなぜ_PC-L1.jsonl              書いてもらったなぜなぜ（1行が1回の保存）
-    書き出し\\エラー一覧_20261016_125301.csv   「CSVに書き出す」で作るもの
+共有のログの置き場所には**ほかのツールも書く**ので、どのツールのファイルか分かるように
+（VER2.6.0）、**ツール名のフォルダーを作ってその中に書き、ファイル名の頭にもツール名を付ける**
+（取り出したときも開かずに分かるように）。ツール名は `config/app.json` の log_name（AinputCollect）。
+ファイルは**端末ごと・日ごと**に分ける:
+
+    <ログの置き場所>\\AinputCollect\\
+        AinputCollect_出来事_2026-10-16_PC-L1.jsonl     1行が1件（JSON。"app" にツール名）
+        AinputCollect_なぜなぜ_PC-L1.jsonl              書いてもらったなぜなぜ（1行が1回の保存）
+        書き出し\\AinputCollect_エラー一覧_20261016_125301.csv   「CSVに書き出す」で作るもの
+
+VER2.5.0 までは、ツール名なしでログの置き場所の直下に `出来事_…` / `なぜなぜ_…` を書いていた。
+共有の直下にある同じ名前のファイルは、**ほかのツールのものかもしれないので読まないし消さない**。
+この端末の手元（`%LOCALAPPDATA%\\AinputCollect\\logs` の直下）のものは確かにこのツールのものなので読む。
+直下の古いファイルがこのツールのものと分かっているなら、ツール名のフォルダーへ移せば読む（名前はそのままでよい）。
 
 共有フォルダーを指しても、**ほかの端末と同じファイルには書かない**（名前に端末が入る）。
 読むときはフォルダーの中を全部読むので、どの端末で起きたことも1つの一覧に並ぶ。
@@ -57,6 +68,51 @@ READ_LIMIT = 50_000
 EVENT_PREFIX = "出来事_"
 NOTE_PREFIX = "なぜなぜ_"
 EXPORT_DIR = "書き出し"
+
+
+def tool() -> str:
+    """ツール名（フォルダー名・ファイル名の頭）。"""
+    return app_config.log_name()
+
+
+def tool_dir(base: Path) -> Path:
+    """ログの置き場所の中の、このツールのフォルダー。"""
+    return Path(base) / tool()
+
+
+def event_name(day: date, terminal: str) -> str:
+    return f"{tool()}_{EVENT_PREFIX}{day:%Y-%m-%d}_{_safe(terminal)}.jsonl"
+
+
+def note_name(terminal: str) -> str:
+    return f"{tool()}_{NOTE_PREFIX}{_safe(terminal)}.jsonl"
+
+
+def scan_dirs() -> list[Path]:
+    """読む（片付ける）フォルダー: 置き場所ごとのツールのフォルダーと、手元の直下（VER2.5.0 までのもの）。
+
+    共有の直下は読まない（ほかのツールの「出来事_」かもしれない）。
+    """
+    out: list[Path] = []
+    for base in read_dirs():
+        out.append(tool_dir(base))
+    out.append(default_dir())
+    seen: set[str] = set()
+    unique = []
+    for folder in out:
+        if _norm(folder) not in seen:
+            seen.add(_norm(folder))
+            unique.append(folder)
+    return unique
+
+
+def _globs(folder: Path, prefix: str, tail: str = "*.jsonl") -> list[Path]:
+    """ツール名付き（今）と、ツール名なし（VER2.5.0 まで）の両方の名前。"""
+    found: dict[str, Path] = {}
+    for pattern in (f"{tool()}_{prefix}{tail}", f"{prefix}{tail}"):
+        for path in folder.glob(pattern):
+            found[_norm(path)] = path
+    return sorted(found.values(), key=lambda p: p.name)
 
 _lock = threading.Lock()
 _queue: "queue.Queue[tuple]" = queue.Queue()
@@ -134,6 +190,8 @@ def status() -> dict[str, Any]:
     want = configured_dir()
     return {
         "dir": str(want),
+        "tool_dir": str(tool_dir(want)),
+        "tool": tool(),
         "default_dir": str(default_dir()),
         "is_default": _norm(want) == _norm(default_dir()),
         "writing_to": _fallback["dir"] or str(want),
@@ -175,14 +233,14 @@ def base_fields() -> dict:
 def record(item: dict) -> dict:
     """1件を列に置く。**すぐ戻る**（書くのは裏のスレッド）。書く先は置いた時点で決める。"""
     at = rule.parse_at(item.get("at", "")) or datetime.now()
-    name = f"{EVENT_PREFIX}{at:%Y-%m-%d}_{_safe(item.get('terminal') or terminal_name())}.jsonl"
-    _put(name, item)
+    item.setdefault("app", tool())
+    _put(event_name(at.date(), item.get("terminal") or terminal_name()), item)
     return item
 
 
 def _put(name: str, item: dict) -> None:
     _ensure_thread()
-    _queue.put((name, item, configured_dir(), default_dir()))
+    _queue.put((name, item, tool_dir(configured_dir()), tool_dir(default_dir())))
 
 
 def note(message: str, *, kind: str = rule.KIND_INFO, **fields: Any) -> dict:
@@ -197,7 +255,8 @@ def save_analysis(event_id: str, body: dict) -> dict:
     note_body = rule.clean_analysis(body)
     note_body.update({"id": event_id, "at": datetime.now().isoformat(timespec="seconds"),
                       "terminal": terminal_name()})
-    _put(f"{NOTE_PREFIX}{_safe(terminal_name())}.jsonl", note_body)
+    note_body["app"] = tool()
+    _put(note_name(terminal_name()), note_body)
     flush()
     return note_body
 
@@ -354,9 +413,9 @@ def purge(today: Optional[date] = None, keep_days: int = KEEP_DAYS) -> int:
     limit = today - timedelta(days=keep_days)
     mine = _safe(terminal_name())
     removed = 0
-    for folder in read_dirs():
+    for folder in scan_dirs():          # 共有の直下（ほかのツールかもしれない）は消さない
         try:
-            files = list(folder.glob(f"{EVENT_PREFIX}*_{mine}.jsonl"))
+            files = _globs(folder, EVENT_PREFIX, f"*_{mine}.jsonl")
         except OSError:
             continue
         for path in files:
@@ -374,7 +433,7 @@ def purge(today: Optional[date] = None, keep_days: int = KEEP_DAYS) -> int:
 # 読む
 # ------------------------------------------------------------------
 def _file_date(path: Path) -> Optional[date]:
-    m = re.match(rf"{EVENT_PREFIX}(\d{{4}}-\d{{2}}-\d{{2}})_", path.name)
+    m = re.match(rf"(?:{re.escape(tool())}_)?{EVENT_PREFIX}(\d{{4}}-\d{{2}}-\d{{2}})_", path.name)
     if not m:
         return None
     try:
@@ -386,9 +445,9 @@ def _file_date(path: Path) -> Optional[date]:
 def files_between(start: date, end: date) -> list[Path]:
     out: list[Path] = []
     seen: set[str] = set()
-    for folder in read_dirs():
+    for folder in scan_dirs():
         try:
-            found = sorted(folder.glob(f"{EVENT_PREFIX}*.jsonl"))
+            found = _globs(folder, EVENT_PREFIX)
         except OSError:
             continue
         for path in found:
@@ -466,9 +525,9 @@ def analyses() -> dict[str, dict]:
     """書いてもらったなぜなぜ。**番号ごとに新しいもの**（全端末）。"""
     flush(1.0)
     paths: list[Path] = []
-    for folder in read_dirs():
+    for folder in scan_dirs():
         try:
-            paths.extend(sorted(folder.glob(f"{NOTE_PREFIX}*.jsonl")))
+            paths.extend(_globs(folder, NOTE_PREFIX))
         except OSError:
             continue
     latest: dict[str, dict] = {}
@@ -507,10 +566,10 @@ def export_csv(records: list[dict], notes: dict[str, dict], *,
     writer.writerow(rule.CSV_HEADER)
     for rec in records:
         writer.writerow(rule.csv_row(rec, notes.get(str(rec.get("id", "")))))
-    name = f"エラー一覧_{now:%Y%m%d_%H%M%S}.csv"
+    name = f"{tool()}_エラー一覧_{now:%Y%m%d_%H%M%S}.csv"
     last: Optional[OSError] = None
     for folder in (configured_dir(), default_dir()):
-        path = folder / EXPORT_DIR / name
+        path = tool_dir(folder) / EXPORT_DIR / name
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             # Python 3.9 の write_text は newline を受け取らないので open で書く

@@ -1,9 +1,10 @@
 {
   "app_id": "nlm.ainput-collect",
   "display_name": "アイカス実績照会",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "monitor_level": 1,
   "local_dir_name": "AinputCollect",
+  "log_name": "AinputCollect",
   "monitoring": {
     "job_poll_ms": 300
   }

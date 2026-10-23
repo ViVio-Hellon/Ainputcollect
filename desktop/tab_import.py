@@ -162,7 +162,7 @@ class ImportTab:
     def refresh(self, view: actions.StateView) -> None:
         s = view.settings
         texts = (str(s.source_dir), f"{s.file_prefix}YYYYMMDD*.xlsx（シート「{s.sheet_name}」）",
-                 str(s.export_dir), str(s.log_dir), str(s.master_dir / "端末IDマスタ.csv"))
+                 str(s.export_dir), str(s.log_dir / app_config.log_name()), str(s.master_dir / "端末IDマスタ.csv"))
         for label, text in zip(self.place_labels, texts):
             label.configure(text=text)
         if view.loaded:

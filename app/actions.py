@@ -301,8 +301,8 @@ def _terminal_line(t) -> list[str]:
 def open_folder(which: str) -> Path:
     """エクスプローラーでフォルダーを開く（Windows のみ）。元フォルダは作らない（読むだけ）。"""
     settings = config.load()
-    folders = {"export": settings.export_dir, "log": settings.log_dir, "source": settings.source_dir,
-               "master": settings.master_dir}
+    folders = {"export": settings.export_dir, "log": event_log.tool_dir(settings.log_dir),
+               "source": settings.source_dir, "master": settings.master_dir}
     if which not in folders:
         raise Refused("開くフォルダーを選んでください。", code="which")
     folder = folders[which]

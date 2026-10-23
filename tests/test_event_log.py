@@ -65,18 +65,20 @@ class 書く読む(unittest.TestCase):
     def test_設定の先へ端末ごと日ごとのファイルで書く(self):
         rec = event_log.note("起動しました", label="アプリの起動")
         event_log.flush()
-        files = list(self.want.glob("出来事_*.jsonl"))
-        self.assertEqual(len(files), 1)
+        files = list((self.want / "AinputCollect").glob("AinputCollect_出来事_*.jsonl"))
+        self.assertEqual(len(files), 1)                                  # ツール名のフォルダー・ツール名の頭
         self.assertIn(event_log._safe(event_log.terminal_name()), files[0].name)
+        self.assertEqual(list(self.want.glob("*.jsonl")), [], "置き場所の直下には書かない")
         found, _ = event_log.find(rec["id"])
         self.assertEqual(found["message"], "起動しました")
+        self.assertEqual(found["app"], "AinputCollect")
 
     def test_書けないときは手元へ逃げて_一覧には両方並ぶ(self):
         self.want.parent.mkdir(parents=True, exist_ok=True)
         self.want.write_text("フォルダーではない", encoding="utf-8")
         rec = event_log.note("共有に届かない")
         event_log.flush()
-        self.assertTrue(list(self.local.glob("出来事_*.jsonl")))
+        self.assertTrue(list((self.local / "AinputCollect").glob("AinputCollect_出来事_*.jsonl")))
         self.assertIn("書けません", event_log.status()["fallback"])
         found, _ = event_log.find(rec["id"])
         self.assertIsNotNone(found)
@@ -98,21 +100,48 @@ class 書く読む(unittest.TestCase):
         rec = event_log.note("書き出す")
         event_log.flush()
         path = event_log.export_csv([rec], {})
-        self.assertEqual(path.parent, self.want / "書き出し")
+        self.assertEqual(path.parent, self.want / "AinputCollect" / "書き出し")
+        self.assertTrue(path.name.startswith("AinputCollect_エラー一覧_"))
         text = path.read_text(encoding="utf-8-sig")
         self.assertTrue(text.startswith("番号,日時,種類"))
         self.assertIn(rec["id"], text)
 
-    def test_古いものは自分の端末のぶんだけ消す(self):
-        self.want.mkdir(parents=True)
+    def test_古いものは自分の端末のぶんだけ消す_共有の直下はほかのツールかもしれないので消さない(self):
+        folder = self.want / "AinputCollect"
+        folder.mkdir(parents=True)
         mine = event_log._safe(event_log.terminal_name())
-        old = self.want / f"出来事_2020-01-01_{mine}.jsonl"
-        other = self.want / "出来事_2020-01-01_ほかの端末.jsonl"
-        for p in (old, other):
+        old = folder / f"AinputCollect_出来事_2020-01-01_{mine}.jsonl"
+        moved = folder / f"出来事_2020-01-02_{mine}.jsonl"                 # 前の版の名前のまま移したもの
+        other = folder / "AinputCollect_出来事_2020-01-01_ほかの端末.jsonl"
+        root = self.want / f"出来事_2020-01-01_{mine}.jsonl"                # 直下（ほかのツールかもしれない）
+        for p in (old, moved, other, root):
             p.write_text("{}\n", encoding="utf-8")
-        self.assertEqual(event_log.purge(today=date(2026, 10, 16)), 1)
+        self.assertEqual(event_log.purge(today=date(2026, 10, 16)), 2)
         self.assertFalse(old.exists())
+        self.assertFalse(moved.exists())
         self.assertTrue(other.exists())
+        self.assertTrue(root.exists())
+
+    def test_前の版のファイル_手元の直下とフォルダーへ移したものは読み_共有の直下は読まない(self):
+        today = date.today()
+        mine = event_log._safe(event_log.terminal_name())
+        line = '{{"id": "{id}", "at": "{at}T10:00:00.000", "kind": "info", "message": "{m}"}}\n'
+        (self.local).mkdir(parents=True)
+        (self.local / f"出来事_{today}_{mine}.jsonl").write_text(
+            line.format(id="I0000-0000-AAA", at=today, m="手元の直下"), encoding="utf-8")
+        (self.want / "AinputCollect").mkdir(parents=True)
+        (self.want / "AinputCollect" / f"出来事_{today}_{mine}.jsonl").write_text(
+            line.format(id="I0000-0000-BBB", at=today, m="移したもの"), encoding="utf-8")
+        (self.want / f"出来事_{today}_{mine}.jsonl").write_text(
+            line.format(id="I0000-0000-CCC", at=today, m="共有の直下"), encoding="utf-8")
+        messages = {r["message"] for r in event_log.load(today, today)}
+        self.assertEqual(messages, {"手元の直下", "移したもの"})
+
+    def test_ツール名は設定から(self):
+        from app_core import app_config
+        self.assertEqual(app_config.log_name(), "AinputCollect")
+        self.assertEqual(event_log.event_name(date(2026, 10, 23), "NLM-NGY-240638"),
+                         "AinputCollect_出来事_2026-10-23_NLM-NGY-240638.jsonl")
 
     def test_番号から日付を引く(self):
         self.assertEqual(event_log.date_from_id("E1016-1253-AAA", today=date(2026, 10, 16)), date(2026, 10, 16))
@@ -145,7 +174,7 @@ class 操作から拾う(unittest.TestCase):
     def records(self):
         """この試験のログの置き場所に書いたものだけ（ほかの試験が手元の logs に書いたものを混ぜない）。"""
         event_log.flush()
-        return event_log._read_lines(sorted(self.logdir.glob("出来事_*.jsonl")))
+        return event_log._read_lines(sorted((self.logdir / "AinputCollect").glob("AinputCollect_出来事_*.jsonl")))
 
     def test_断りは窓に出した文言ごと_画面と窓の番号付きで残る(self):
         with self.assertRaises(ops.Refused) as caught:
@@ -196,7 +225,7 @@ class 操作から拾う(unittest.TestCase):
         self.assertEqual(sheet["analysis"]["status"], "done")
         path, rows = actions.export_log_csv(scope="errors")
         self.assertTrue(path.is_file())
-        self.assertEqual(path.parent, self.logdir / "書き出し")
+        self.assertEqual(path.parent, self.logdir / "AinputCollect" / "書き出し")
         self.assertGreaterEqual(rows, 1)
 
     def test_無い番号は断る(self):

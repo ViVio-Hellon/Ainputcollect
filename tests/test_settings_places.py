@@ -77,7 +77,7 @@ class 置き場所(unittest.TestCase):
         self.assertEqual(config.load().log_dir, log_dir)
         self.assertEqual(event_log.configured_dir(), log_dir)
         event_log.flush()
-        self.assertTrue(list(log_dir.glob("出来事_*.jsonl")), "変えたことが新しい先に残る")
+        self.assertTrue(list((log_dir / "AinputCollect").glob("AinputCollect_出来事_*.jsonl")), "変えたことが新しい先に残る")
 
     def test_元フォルダが見つからないときは断り_それでも保存を選べる(self):
         values = {"source_dir": str(self.work / "無い")}

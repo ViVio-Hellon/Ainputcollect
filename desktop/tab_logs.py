@@ -138,7 +138,8 @@ class LogsTab:
         self.loaded = True
         self.rows = data["rows"]
         status = data["status"]
-        self.where.configure(text=f"ログの置き場所: {status['dir']}")
+        self.where.configure(text=f"ログの置き場所: {status['tool_dir']}（{status['tool']} のフォルダー。"
+                                  f"ファイル名も {status['tool']}_ で始まる）")
         if status.get("fallback"):
             self.fallback.configure(text=f"{status['fallback']} ── いまはこの端末の {status['default_dir']} へ"
                                          "書いています。届けば元の先へ戻ります。")

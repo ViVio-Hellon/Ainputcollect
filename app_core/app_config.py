@@ -41,6 +41,7 @@ _FALLBACK: dict[str, Any] = {
     "version": "0.0.0",
     "monitor_level": 1,
     "local_dir_name": "AinputCollect",
+    "log_name": "AinputCollect",
     "monitoring": {"job_poll_ms": 300},
 }
 
@@ -101,6 +102,16 @@ def app_id() -> str:
 
 def display_name() -> str:
     return str(load()["display_name"])
+
+
+_LOG_NAME_UNSAFE = re.compile(r'[\\/:*?"<>|\s]')
+
+
+def log_name() -> str:
+    """ログの置き場所で使うツール名（フォルダー名・ファイル名の頭）。共有のログの置き場所には
+    ほかのツールも書くので、どのツールのファイルか名前で分かるようにする（VER2.6.0）。"""
+    name = str(load().get("log_name") or load().get("local_dir_name") or "AinputCollect")
+    return _LOG_NAME_UNSAFE.sub("_", name).strip("._") or "AinputCollect"
 
 
 # 版は「メジャー.マイナー.パッチ」の数字3つだけ（python-web-tools と同じ決まり）
