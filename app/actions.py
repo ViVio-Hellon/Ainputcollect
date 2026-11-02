@@ -474,7 +474,9 @@ PRINT_MODES = {
 
 
 def print_folder() -> Path:
-    return app_config.local_dir("work") / "印刷"
+    """印刷の紙の置き場所。**AppData・TEMP には置かない**（Store 版の Python だと Windows が別の場所へ移し、
+    ブラウザーから見えなくなる）。ドキュメント\\アイカス実績照会\\印刷 なら、どの Python でも同じ（VER2.6.2）。"""
+    return shell_open.print_dir()
 
 
 def _open_for_print(path: Path) -> Path:

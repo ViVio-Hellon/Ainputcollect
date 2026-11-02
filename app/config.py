@@ -83,10 +83,9 @@ def _resolve_dir(text: str) -> Path:
 
 
 def default_export_dir() -> Path:
-    """CSV の既定の保存先。利用者が見つけやすいドキュメントの下に置く。"""
-    base = Path(os.environ.get("USERPROFILE") or Path.home())
-    documents = base / "Documents"
-    return (documents if documents.is_dir() else base) / "アイカス実績照会"
+    """CSV の既定の保存先。利用者が見つけやすいドキュメントの下に置く（OneDrive へ移したドキュメントでも）。"""
+    from app_core import shell_open
+    return shell_open.documents_dir() / shell_open.APP_FOLDER
 
 
 def default_log_dir() -> Path:

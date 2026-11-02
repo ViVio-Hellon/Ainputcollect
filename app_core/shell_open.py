@@ -1,5 +1,11 @@
 """ファイル・フォルダーを、ほかのアプリ（ブラウザー・エクスプローラー）で開く（VER2.6.1）
 
+【ほかのアプリに見せるファイルは、ドキュメントに書く】（VER2.6.2）
+印刷の紙・起動エラーの画面のように**ブラウザーで開くファイルは、AppData・TEMP には書かない**。
+`documents_dir()`（Windows に聞いた本当のドキュメント。OneDrive へ移していてもそこ）の下に書く。
+ドキュメントは、どの Python（python.org 版・Store 版・embeddable）でも移されないので、
+Python の版・入れ方で印刷の仕組みが変わらない。
+
 【Microsoft Store 版の Python のとき】
 Store 版の Python は、`%LOCALAPPDATA%`・`%APPDATA%`・TEMP への書き込みを、Windows が黙って
 自分専用の場所（`%LOCALAPPDATA%\\Packages\\PythonSoftwareFoundation.Python.3.x_…\\LocalCache\\…`）へ移す。
@@ -19,6 +25,58 @@ from typing import Callable, Optional
 
 #: 試験で差し替える（Windows 以外には os.startfile が無い）
 _startfile: Optional[Callable[[str], None]] = getattr(os, "startfile", None)
+
+
+APP_FOLDER = "アイカス実績照会"
+_DOCUMENTS_ID = "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"     # FOLDERID_Documents
+
+
+def _known_documents() -> Optional[Path]:
+    """Windows に聞いたドキュメントの場所（SHGetKnownFolderPath。標準ライブラリの ctypes だけ）。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        guid = GUID()
+        ctypes.oledll.ole32.CLSIDFromString(ctypes.c_wchar_p(_DOCUMENTS_ID), ctypes.byref(guid))
+        out = ctypes.c_wchar_p()
+        ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out))
+        try:
+            return Path(out.value) if out.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(out)
+    except Exception:  # noqa: BLE001 - 聞けなければ USERPROFILE から
+        return None
+
+
+def documents_dir() -> Path:
+    """ドキュメント（無ければ利用者のフォルダー）。"""
+    known = _known_documents()
+    if known is not None and known.is_dir():
+        return known
+    base = Path(os.environ.get("USERPROFILE") or Path.home())
+    documents = base / "Documents"
+    return documents if documents.is_dir() else base
+
+
+def shared_dir() -> Path:
+    """ほかのアプリに見せるファイルの置き場所（ドキュメント\\アイカス実績照会）。
+
+    環境変数 AINPUT_SHARED_DIR で差し替えられる（試験用）。
+    """
+    override = os.environ.get("AINPUT_SHARED_DIR", "").strip()
+    return Path(override) if override else documents_dir() / APP_FOLDER
+
+
+def print_dir() -> Path:
+    """印刷の紙の置き場所（ドキュメント\\アイカス実績照会\\印刷）。"""
+    return shared_dir() / "印刷"
 
 
 def is_store_python() -> bool:

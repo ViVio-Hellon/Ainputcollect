@@ -61,6 +61,46 @@ class 本当の場所を渡す(unittest.TestCase):
         self.assertEqual(shell_open.open_file(plain), plain.resolve())
 
 
+class 印刷の紙の置き場所(unittest.TestCase):
+    """Python の版・入れ方で変わらないよう、ブラウザーで開くファイルは AppData・TEMP に置かない（VER2.6.2）。"""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        (self.home / "Documents").mkdir()
+        self.env = mock.patch.dict(os.environ, {
+            "USERPROFILE": str(self.home), "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
+            "APPDATA": str(self.home / "AppData" / "Roaming"), "TEMP": str(self.home / "AppData" / "Local" / "Temp")})
+        self.env.start()
+        self.shared = os.environ.pop("AINPUT_SHARED_DIR", None)
+
+    def tearDown(self):
+        self.env.stop()
+        if self.shared is not None:
+            os.environ["AINPUT_SHARED_DIR"] = self.shared
+
+    def test_ドキュメントの下_AppDataとTEMPの外(self):
+        with mock.patch.object(shell_open, "_known_documents", lambda: None):
+            folder = actions.print_folder()
+        self.assertEqual(folder, self.home / "Documents" / "アイカス実績照会" / "印刷")
+        for key in ("LOCALAPPDATA", "APPDATA", "TEMP"):
+            self.assertFalse(str(folder).startswith(os.environ[key]), key)
+
+    def test_OneDriveへ移したドキュメントならそこ(self):
+        moved = self.home / "OneDrive" / "ドキュメント"
+        moved.mkdir(parents=True)
+        with mock.patch.object(shell_open, "_known_documents", lambda: moved):
+            self.assertEqual(actions.print_folder(), moved / "アイカス実績照会" / "印刷")
+            from app import config
+            self.assertEqual(config.default_export_dir(), moved / "アイカス実績照会")
+
+    def test_起動エラーの画面も同じ所(self):
+        import start_app
+        with mock.patch.object(shell_open, "_known_documents", lambda: None):
+            page = start_app._write_error_page("試し", "", "logs")
+        self.assertEqual(page, self.home / "Documents" / "アイカス実績照会" / "起動エラー.html")
+        self.assertTrue(page.is_file())
+
+
 class Store版の見分け(unittest.TestCase):
     def test_WindowsAppsの下ならStore版(self):
         store = r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\python.exe"

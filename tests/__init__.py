@@ -16,7 +16,8 @@ if str(ROOT) not in sys.path:
 TMP = Path(tempfile.mkdtemp(prefix="ainput-test-"))
 os.environ["AINPUT_LOCAL_DIR"] = str(TMP / "local")
 os.environ["AINPUT_EXPORT_DIR"] = str(TMP / "export")
-os.environ["AINPUT_MASTER_DIR"] = str(TMP / "master")      # アプリの config/端末IDマスタ.csv を書き換えない
+os.environ["AINPUT_MASTER_DIR"] = str(TMP / "master")
+os.environ["AINPUT_SHARED_DIR"] = str(TMP / "shared")      # 印刷の紙・起動エラーの画面（本物のドキュメントを汚さない）      # アプリの config/端末IDマスタ.csv を書き換えない
 os.environ["AINPUT_QUIET"] = "1"
 os.environ.pop("AINPUT_SOURCE_DIR", None)
 sys.dont_write_bytecode = True

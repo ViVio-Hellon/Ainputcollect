@@ -288,11 +288,17 @@ def _write_error_page(message: str, hint: str, log_dir: str) -> Path:
     import html
     import tempfile
     try:
-        from app_core import app_config
-        target = app_config.local_dir("work") / "起動エラー.html"
+        # ブラウザーで開くので AppData・TEMP には置かない（Store 版の Python だと見えなくなる）
+        from app_core import shell_open
+        target = shell_open.shared_dir() / "起動エラー.html"
         target.parent.mkdir(parents=True, exist_ok=True)
     except Exception:  # noqa: BLE001
-        target = Path(tempfile.gettempdir()) / "ainput_起動エラー.html"
+        home = Path(os.environ.get("USERPROFILE") or Path.home())
+        target = home / "アイカス実績照会_起動エラー.html"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            target = Path(tempfile.gettempdir()) / "ainput_起動エラー.html"
     hint_html = f'<div class="hint">{html.escape(hint)}</div>' if hint else ""
     target.write_text(f"""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><title>起動できませんでした</title>
