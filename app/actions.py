@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import os
 import time
-import webbrowser
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -37,7 +36,7 @@ from app.models import columns as C
 import dataclasses
 
 from app.services import cancels, collect, lot_history, places, printing, state, terminal_master, terminals
-from app_core import app_config, event_log, jobs, user_settings
+from app_core import app_config, event_log, jobs, shell_open, user_settings
 from app_core import event_rules as rule
 from app_core.logging_utils import get_logger
 from app_core.ops import Refused
@@ -306,15 +305,15 @@ def open_folder(which: str) -> Path:
     if which not in folders:
         raise Refused("開くフォルダーを選んでください。", code="which")
     folder = folders[which]
-    if not hasattr(os, "startfile"):
+    if not shell_open.can_open():
         raise Refused(f"このPCではフォルダーを開けません。場所: {folder}", code="unsupported")
     try:
         if which != "source":
             folder.mkdir(parents=True, exist_ok=True)
-        os.startfile(str(folder))  # type: ignore[attr-defined]
+        # Store 版の Python では AppData の中身が別の場所にあるので、本当の場所を開く
+        return shell_open.open_folder(folder)
     except OSError as exc:
         raise Refused(f"{folder} を開けませんでした（{exc}）。", code="open_failed") from exc
-    return folder
 
 
 # ------------------------------------------------------------------
@@ -478,12 +477,13 @@ def print_folder() -> Path:
     return app_config.local_dir("work") / "印刷"
 
 
-def _open_for_print(path: Path) -> None:
-    """印刷の窓を開く。Windows は既定のブラウザー（Edge）で開き、紙が開くと印刷の窓が出る。"""
-    if hasattr(os, "startfile"):
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    else:
-        webbrowser.open(path.as_uri())
+def _open_for_print(path: Path) -> Path:
+    """印刷の窓を開く。Windows は既定のブラウザー（Edge）で開き、紙が開くと印刷の窓が出る。
+
+    Store 版の Python は AppData に書いたファイルを別の場所へ移すので、ブラウザーには
+    本当の場所を渡す（渡さないと「ファイルが見つかりません」。VER2.6.1）。
+    """
+    return shell_open.open_file(path)
 
 
 #: 試験で差し替える
@@ -503,12 +503,18 @@ def _write_print(base: str, text: str) -> Path:
     safe = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in base)
     path = folder / f"{safe}_{datetime.now():%Y%m%d-%H%M%S}.html"
     path.write_text(text, encoding="utf-8")
+    real = shell_open.real_path(path)
     try:
-        print_opener(path)
+        opened = print_opener(path)
     except OSError as exc:
-        raise Refused(f"印刷の窓を開けませんでした（{exc}）。紙はここにあります: {path}", code="print_open") from exc
-    log.info("印刷の紙を開きました: %s", path)
-    return path
+        raise Refused(f"印刷の窓を開けませんでした（{exc}）。紙はここにあります: {real}", code="print_open") from exc
+    if isinstance(opened, Path):
+        real = opened
+    if str(real) != str(path):
+        log.info("印刷の紙を開きました: %s（本当の置き場所。Python が書いた場所は %s）", real, path)
+    else:
+        log.info("印刷の紙を開きました: %s", path)
+    return real
 
 
 def print_rows(kind: str, mode: str, index: int = -1, terminal: str = "") -> Path:

@@ -248,7 +248,8 @@ def report_failure(error: StartupError, *, open_browser: bool) -> None:
         print(error.hint, file=sys.stderr)
     try:
         from app_core import app_config
-        log_dir = str(app_config.local_dir("logs"))
+        # Store 版の Python は AppData の中身を別の場所へ移すので、人が開ける本当の場所を出す
+        log_dir = os.path.realpath(str(app_config.local_dir("logs")))
     except Exception:  # noqa: BLE001
         log_dir = "（ローカル領域を特定できませんでした）"
     try:
@@ -260,7 +261,8 @@ def report_failure(error: StartupError, *, open_browser: bool) -> None:
     if _message_box(str(error), error.hint, log_dir):
         return
     try:
-        webbrowser.open(_write_error_page(str(error), error.hint, log_dir).as_uri())
+        page = _write_error_page(str(error), error.hint, log_dir)
+        webbrowser.open(Path(os.path.realpath(str(page))).as_uri())   # 本当の場所（Store 版の Python 対策）
     except Exception as exc:  # noqa: BLE001
         print(f"（エラー画面を出せませんでした: {exc}）", file=sys.stderr)
 

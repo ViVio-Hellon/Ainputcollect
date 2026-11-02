@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -191,7 +192,13 @@ def describe() -> str:
         f"設定ファイル  : {CONFIG_PATH}",
         f"アプリ本体    : {APP_ROOT}",
         f"ローカル領域  : {local_root()}",
+        f"Python        : {sys.executable}（{sys.version.split()[0]}）",
     ]
+    from . import shell_open
+    if shell_open.is_store_python():
+        real = shell_open.real_path(local_root()) if local_root().exists() else local_root()
+        lines.append("【注意】Microsoft Store 版の Python です。AppData に書いたものは Windows が別の場所へ移します"
+                     f"（本当の場所: {real}）。ブラウザー・エクスプローラーにはこちらを渡します")
     if _load_error:
         lines.append(f"【注意】{_load_error} — 既定値で動いています")
     problem = version_problem()
