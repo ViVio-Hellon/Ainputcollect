@@ -83,10 +83,12 @@ def stop(*, force: bool = False) -> StopResult:
     if info is None:
         result.stopped, result.method, result.message = True, "none", "起動していません"
         return result
-    if not launch_guard.is_process_alive(info.pid):
+    stale = launch_guard.lock_is_stale(info)
+    if stale:
         launch_guard.remove_lock()
+        log.info("残っていたロックを片付けました: %s", stale)
         result.stopped, result.method = True, "stale-lock"
-        result.message = "動いていませんでした（残っていたロックを片付けました）"
+        result.message = f"動いていませんでした（{stale}）。片付けました。Start.vbs で起動できます"
         return result
 
     nonce = control.request("stop", force=force)
@@ -110,7 +112,16 @@ def _stop_by_pid(info, result: StopResult, *, force: bool, answered: bool = Fals
         result.stopped, result.method, result.message = True, "already-gone", "終了しました"
         return result
     # 合図に答えた ＝ このアプリ。答えなければコマンドラインで確かめる
-    if not answered and launch_guard.runs_our_start_app(info) is not True:
+    ours = None if answered else launch_guard.runs_our_start_app(info)
+    if not answered and ours is False:
+        # その番号は別のプログラム（PC の再起動で使い回された）。止めずに、残ったロックだけ片付ける
+        launch_guard.remove_lock()
+        log.info("ロックの pid %s は別のプログラムでした。ロックを片付けました", info.pid)
+        result.stopped, result.method = True, "stale-lock"
+        result.message = (f"動いていませんでした（pid {info.pid} は別のプログラムに使い回されていた）。"
+                          "片付けました。Start.vbs で起動できます")
+        return result
+    if not answered and ours is not True and launch_guard.is_lock_owner(info) is not True:
         result.message = (f"pid {info.pid} がこのアプリか確かめられないので止めません。\n"
                           f"    手動で確認してください（ロック: {launch_guard.lock_path()}）")
         return result
@@ -139,6 +150,24 @@ def _stop_by_pid(info, result: StopResult, *, force: bool, answered: bool = Fals
     launch_guard.remove_lock()
     result.stopped, result.method, result.message = True, "kill", "強制終了しました"
     return result
+
+
+def kill_stuck(info) -> bool:
+    """起動のとき: 前のアプリが**本当に残っていて**答えないなら終わらせる。終わったら True。
+
+    本人と確かめられたとき（起動時刻か、この置き場所の start_app.py かが合う）だけ。関係のない
+    プログラムは終わらせない。
+    """
+    if launch_guard.is_lock_owner(info) is not True and launch_guard.runs_our_start_app(info) is not True:
+        return False
+    try:
+        os.kill(info.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    if _wait_pid_gone(info.pid, FORCE_WAIT_SEC):
+        return True
+    _kill_hard(info.pid)
+    return _wait_pid_gone(info.pid, FORCE_WAIT_SEC)
 
 
 def _kill_hard(pid: int) -> str:

@@ -34,7 +34,7 @@ LOCK_NAME = "app.lock"
 #: 窓ができるまで待つ長さ（秒）。起動の途中に2回目が押されたとき
 STARTING_WAIT_SEC = 20.0
 #: 「前に出て」の答えを待つ長さ（秒）
-SHOW_WAIT_SEC = 4.0
+SHOW_WAIT_SEC = 5.0
 
 
 @dataclass
@@ -48,6 +48,8 @@ class LockInfo:
     app_root: str = ""
     version: str = ""
     ready: bool = False          # 窓ができたら True
+    #: そのプロセスが起動した時刻（OS に聞いた値。VER2.6.3）。PID は使い回されるので、番号と時刻の両方で照合する
+    proc_started: float = 0.0
 
     @property
     def started_text(self) -> str:
@@ -60,7 +62,8 @@ def lock_path() -> Path:
 
 def build_lock_info(*, ready: bool = False) -> LockInfo:
     return LockInfo(app_id=app_config.app_id(), pid=os.getpid(), started_at=time.time(),
-                    python=sys.executable, app_root=str(APP_ROOT), version=app_config.version(), ready=ready)
+                    python=sys.executable, app_root=str(APP_ROOT), version=app_config.version(), ready=ready,
+                    proc_started=process_start_time(os.getpid()) or 0.0)
 
 
 # ------------------------------------------------------------------
@@ -148,6 +151,68 @@ def is_process_alive(pid: int) -> bool:
     return True
 
 
+#: 起動時刻の照合の許し幅（秒）
+START_TOLERANCE_SEC = 2.0
+
+
+def process_start_time(pid: int) -> Optional[float]:
+    """そのPIDのプロセスが起動した時刻（エポック秒）。分からなければ None。標準ライブラリだけ。"""
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                times = [wintypes.FILETIME() for _ in range(4)]
+                if not kernel32.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+                    return None
+            finally:
+                kernel32.CloseHandle(handle)
+            created = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            return created / 10_000_000 - 11_644_473_600          # 1601年からの100ns → エポック秒
+        except Exception:  # noqa: BLE001 - 分からなければ None
+            return None
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        ticks = int(fields[19])                                       # 22番目: starttime（起動からの tick）
+        for line in Path("/proc/stat").read_text().splitlines():
+            if line.startswith("btime "):
+                return int(line.split()[1]) + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def is_lock_owner(info: LockInfo) -> Optional[bool]:
+    """ロックの PID のプロセスが、**ロックを書いた本人か**（起動時刻で照合）。
+
+    - ロックに起動時刻（proc_started）があれば、PID の今のプロセスの起動時刻と合うときだけ本人
+    - 前の版が書いたロック（起動時刻なし）は、**ロックを書いた時刻より後に起動したプロセスは本人ではない**
+    - 起動時刻を聞けなければ None（分からない）
+    PC を再起動すると、Windows は同じ番号を別のプログラムに使い回すので、番号だけでは決められない。
+    """
+    created = process_start_time(info.pid)
+    if created is None:
+        return None
+    if info.proc_started:
+        return abs(created - info.proc_started) <= START_TOLERANCE_SEC
+    return created <= info.started_at + START_TOLERANCE_SEC
+
+
+def lock_is_stale(info: LockInfo) -> Optional[str]:
+    """ロックが残りものなら、その理由。本人が動いている（かもしれない）なら None。"""
+    if not is_process_alive(info.pid):
+        return f"pid {info.pid} は不在"
+    if is_lock_owner(info) is False:
+        return f"pid {info.pid} は別のプログラムに使い回されていた（起動時刻が合わない）"
+    return None
+
+
 def process_command_line(pid: int) -> str:
     """そのPIDが何を実行しているか（照合に使う）。取れなければ空文字。"""
     if pid <= 0:
@@ -228,9 +293,11 @@ def check_existing() -> GuardResult:
     info = read_lock()
     if info is None:
         return GuardResult(True, reason="ロックなし")
-    if not is_process_alive(info.pid):
+    stale = lock_is_stale(info)
+    if stale:
         remove_lock()
-        return GuardResult(True, reason=f"pid {info.pid} は不在")
+        log.info("残っていたロックを片付けました: %s", stale)
+        return GuardResult(True, reason=stale)
     ours = runs_our_start_app(info)
     if ours is False:
         remove_lock()
@@ -240,7 +307,7 @@ def check_existing() -> GuardResult:
         while time.monotonic() < deadline:
             time.sleep(0.3)
             now = read_lock()
-            if now is None or not is_process_alive(now.pid):
+            if now is None or lock_is_stale(now):
                 remove_lock()
                 return GuardResult(True, reason="起動中だったものが居なくなった")
             if now.ready:
@@ -248,9 +315,16 @@ def check_existing() -> GuardResult:
                 break
     if ask_to_show(info):
         return GuardResult(False, existing=info, reason="同じアプリが起動中。その窓を前に出した", shown=True)
-    if ours is None:
+    if ours is None and is_lock_owner(info) is not True:
         # 照合もできず、合図にも答えない ＝ このアプリだと言える手がかりが無い。使い回しとみなす
         remove_lock()
         return GuardResult(True, reason="ロックの PID が答えない（このアプリか確かめられない）")
+    # 本当に前のアプリが残っていて、答えない（固まっている）。終わらせてから起動し直す（VER2.6.3）
+    from process_manager import kill_stuck
+    if kill_stuck(info):
+        remove_lock()
+        log.warning("前のアプリ（pid %s）が %s 秒たっても答えないので、終わらせて起動し直します",
+                    info.pid, SHOW_WAIT_SEC)
+        return GuardResult(True, reason=f"答えない前のアプリ（pid {info.pid}）を終わらせた")
     return GuardResult(False, existing=info,
-                       reason=f"同じアプリ（pid {info.pid}）が動いていますが応答しません")
+                       reason=f"同じアプリ（pid {info.pid}）が動いていますが応答せず、終わらせることもできませんでした")

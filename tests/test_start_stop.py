@@ -132,6 +132,7 @@ class 合図で止める(unittest.TestCase):
         proc = start_reaped([sys.executable, "-c", FAKE_WINDOW, str(ROOT), mode])
         info = launch_guard.build_lock_info(ready=True)
         info.pid = proc.pid
+        info.proc_started = launch_guard.process_start_time(proc.pid) or 0.0   # その窓が書いたロック
         launch_guard.write_lock(info)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         return proc
@@ -173,12 +174,96 @@ class 合図で止める(unittest.TestCase):
         self.addCleanup(other.kill)
         info = launch_guard.build_lock_info(ready=True)
         info.pid = other.pid
+        info.proc_started = launch_guard.process_start_time(other.pid) or 0.0
         launch_guard.write_lock(info)
-        with mock.patch.object(process_manager, "REPLY_WAIT_SEC", 0.5):
+        # 起動時刻を聞けない端末でも（コマンドラインで別のものと分かれば）止めずにロックだけ片付ける
+        with mock.patch.object(process_manager, "REPLY_WAIT_SEC", 0.5), \
+                mock.patch.object(launch_guard, "process_start_time", lambda pid: None):
+            result = process_manager.stop(force=True)
+        self.assertTrue(result.stopped, result.message)
+        self.assertIn("片付けました", result.message)
+        self.assertIsNone(launch_guard.read_lock())
+        self.assertIsNone(other.poll(), "関係のないプログラムは止めない")
+
+    def test_起動時刻もコマンドラインも分からなければ止めない(self):
+        other = start_reaped([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.kill)
+        info = launch_guard.build_lock_info(ready=True)
+        info.pid = other.pid
+        launch_guard.write_lock(info)
+        with mock.patch.object(process_manager, "REPLY_WAIT_SEC", 0.5), \
+                mock.patch.object(launch_guard, "process_start_time", lambda pid: None), \
+                mock.patch.object(launch_guard, "runs_our_start_app", lambda info: None):
             result = process_manager.stop(force=True)
         self.assertFalse(result.stopped)
         self.assertIn("確かめられない", result.message)
         self.assertIsNone(other.poll())
+
+
+class 使い回された番号(unittest.TestCase):
+    """PC を再起動すると、Windows は同じ番号（PID）を別のプログラムに使い回す（VER2.6.3）。
+
+    ロックが残ったまま再起動し、その番号を関係のないプログラムが持っていても、
+    「起動中」と取り違えず、残ったロックを片付けて起動できる。stop.bat も片付ける。
+    """
+
+    def setUp(self):
+        launch_guard.remove_lock()
+        control.clear()
+        # 再起動のあとに起動した、関係のないプログラム
+        self.other = start_reaped([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(self.other.kill)
+        time.sleep(0.2)
+
+    def tearDown(self):
+        launch_guard.remove_lock()
+
+    def write(self, *, proc_started: float, started_at: float) -> None:
+        info = launch_guard.build_lock_info(ready=True)
+        info.pid, info.proc_started, info.started_at = self.other.pid, proc_started, started_at
+        launch_guard.write_lock(info)
+
+    def test_前の版のロック_書いた時刻より後に起動したプロセスは本人ではない(self):
+        self.write(proc_started=0.0, started_at=time.time() - 3600)      # 1時間前に書いたロック（起動時刻なし）
+        self.assertFalse(launch_guard.is_lock_owner(launch_guard.read_lock()))
+        result = launch_guard.check_existing()
+        self.assertTrue(result.should_start, result.reason)
+        self.assertIn("使い回され", result.reason)
+        self.assertIsNone(launch_guard.read_lock())
+        self.assertIsNone(self.other.poll(), "関係のないプログラムは終わらせない")
+
+    def test_起動時刻が合わなければ本人ではない(self):
+        self.write(proc_started=time.time() - 7200, started_at=time.time() - 7200)
+        self.assertFalse(launch_guard.is_lock_owner(launch_guard.read_lock()))
+
+    def test_stopも片付けて_起動できますと言う(self):
+        self.write(proc_started=0.0, started_at=time.time() - 3600)
+        result = process_manager.stop()
+        self.assertTrue(result.stopped)
+        self.assertEqual(result.method, "stale-lock")
+        self.assertIn("片付けました。Start.vbs で起動できます", result.message)
+        self.assertIsNone(launch_guard.read_lock())
+        self.assertIsNone(self.other.poll())
+
+    def test_自分が書いたロックは本人(self):
+        info = launch_guard.build_lock_info(ready=True)
+        self.assertGreater(info.proc_started, 0)
+        self.assertTrue(launch_guard.is_lock_owner(info))
+        self.assertIsNone(launch_guard.lock_is_stale(info))
+
+    def test_本当に残った前のアプリが答えなければ終わらせて起動し直す(self):
+        info = launch_guard.build_lock_info(ready=True)
+        info.pid = self.other.pid
+        info.proc_started = launch_guard.process_start_time(self.other.pid) or 0.0   # 本人が書いたロック
+        launch_guard.write_lock(info)
+        # コマンドラインを読めない端末（PowerShell が使えない など）。本人かどうかは起動時刻で決まる
+        with mock.patch.object(launch_guard, "SHOW_WAIT_SEC", 0.5), \
+                mock.patch.object(process_manager, "FORCE_WAIT_SEC", 3.0), \
+                mock.patch.object(launch_guard, "runs_our_start_app", lambda info: None):
+            result = launch_guard.check_existing()
+        self.assertTrue(result.should_start, result.reason)
+        self.assertTrue(wait_gone(self.other), "答えない前のアプリは終わらせた")
+        self.assertIsNone(launch_guard.read_lock())
 
 
 class 確かめずに言わない(unittest.TestCase):
