@@ -43,6 +43,8 @@ pub fn clean(text: &str) -> String {
 pub fn looks_absolute(text: &str) -> bool {
     let b = text.as_bytes();
     text.starts_with(r"\\") || text.starts_with(['%', '~']) || Path::new(text).is_absolute()
+        // ドライブ名の無い \データ も、前の版（Python 3.12 まで）は受け付けていた
+        || (cfg!(windows) && text.starts_with(['/', '\\']))
         || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
 }
 fn inside(child: &Path, parent: &Path) -> bool {

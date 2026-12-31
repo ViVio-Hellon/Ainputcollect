@@ -30,25 +30,30 @@ jobs:
             src-tauri
       - name: 中身の試験（core）
         working-directory: core
-        run: cargo test -- --test-threads=1
+        run: cargo test --no-fail-fast -- --test-threads=1
       - name: exe を作る
+        if: "!cancelled()"
         working-directory: src-tauri
         run: cargo build --release
       # run: の中は英数字だけ（Actions の一時スクリプトは BOM が無く、日本語が化ける）
       - name: 配る形に並べる
+        if: "!cancelled()"
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item src-tauri/target/release/AinputCollect.exe, *.bat, Start.vbs dist/
           Copy-Item config dist/ -Recurse
       - name: 標準出力がパイプと bat で取れる（契約 2・8）
+        if: "!cancelled()"
         shell: powershell
         env: { AINPUT_QUIET: "1" }
         run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/stdout_probe.ps1 -Dir dist
       - name: Start.vbs で開き、× で閉じる・ポートを開かない
+        if: "!cancelled()"
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/close_probe.ps1 -Dir dist
       - name: 連携契約 v1 の確認
+        if: "!cancelled()"
         shell: powershell
         env: { AINPUT_QUIET: "1" }
         run: |
@@ -62,14 +67,17 @@ jobs:
           Write-Host "skipped: $skip (allowed: 1)"
           if ($skip -ne 1) { exit 1 }
       - name: Playwright（試験だけ）
+        if: "!cancelled()"
         shell: bash
         run: npm install --no-save --no-package-lock playwright
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
       - name: 本物の窓の操作（45場面）
+        if: "!cancelled()"
         shell: bash
         env: { AINPUT_EXE: "${{ github.workspace }}/dist/AinputCollect.exe" }
         run: node web/test/dates.mjs && node web/test/ui.mjs shots
       - name: 前の版からの引き継ぎ・Python の無い起動
+        if: "!cancelled()"
         shell: bash
         env: { AINPUT_EXE: "${{ github.workspace }}/dist/AinputCollect.exe", AINPUT_OLD: "${{ github.workspace }}/old" }
         run: node web/test/handover.mjs
