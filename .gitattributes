@@ -17,3 +17,4 @@
 *.ps1 -text
 # 見本は1バイトも変えない（CSV は CRLF、紙は LF）
 core/tests/golden/** -text
+*.csv -text
