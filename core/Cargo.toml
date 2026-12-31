@@ -1,0 +1,24 @@
+# アイカス実績照会の中身（業務の処理と、画面からの頼みの振り分け）。窓（Tauri）には依存しない。
+[package]
+name = "ainput-core"
+version = "3.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ainput_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+encoding_rs = "0.8"
+getrandom = "0.2"
+gethostname = "0.5"
+
+[dev-dependencies]
+tempfile = "3"
+sha2 = "0.10"

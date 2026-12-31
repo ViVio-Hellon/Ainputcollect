@@ -1,0 +1,20 @@
+
+<script>
+(function () {
+  var room = {{room_mm}} * 96 / 25.4;   // 刷れる幅(px)。紙の幅 − 両側の余白 − 控え 2mm
+  function fit() {
+    document.querySelectorAll(".paper table").forEach(function (t) {
+      t.style.zoom = "";
+      for (var i = 0; i < 3; i++) {     // 縮めると折り返しが変わるので測り直す
+        var z = parseFloat(t.style.zoom || "1");
+        var wide = t.getBoundingClientRect().width;
+        if (wide <= room) break;
+        t.style.zoom = String(z * room / wide);
+      }
+    });
+  }
+  fit();
+  window.addEventListener("load", fit);
+  window.addEventListener("beforeprint", fit);
+}());
+</script>
