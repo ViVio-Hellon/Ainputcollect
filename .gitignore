@@ -19,3 +19,13 @@ Thumbs.db
 
 # 端末IDマスタ（最初の10台。アプリに入れて配る）
 !config/端末IDマスタ.csv
+
+# Rust を作ったときにできるもの（cargo build で作り直せる）
+target/
+src-tauri/gen/
+/dist/
+# GitHub Actions から取ってきて直下に置く exe
+/*.exe
+
+# 見本（作り物のデータだけ）
+!core/tests/golden/**

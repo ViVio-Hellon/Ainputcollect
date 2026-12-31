@@ -1,0 +1,75 @@
+<!doctype html><html lang='ja'><head><meta charset='utf-8'><title>キャンセル一覧　2024/07/02〜2024/08/01</title><style>
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: "Yu Gothic UI", "Meiryo UI", "Meiryo", sans-serif; color: #000; font-size: 9pt; }
+.paper { padding: 6mm; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.bar { background: #153247; color: #fff; padding: 8px 14px; gap: 12px; align-items: center; font-size: 10.5pt; }
+.bar button { font: inherit; font-weight: bold; padding: 4px 18px; cursor: pointer; }
+.hint { max-width: 210mm; margin: 8px auto; color: #374151; font-size: 9.5pt; }
+h1 { font-size: 13pt; margin: 0 0 2px; }
+.sub { color: #333; margin: 0 0 8px; }
+h2 { font-size: 10.5pt; margin: 10px 0 4px; break-after: avoid; }
+table { border-collapse: collapse; width: 100%; max-width: 100%; }
+th, td { border: 0.6pt solid #555; padding: 2px 3px; text-align: left; vertical-align: top; word-break: normal; }
+/* 値は「入りきらないときだけ」折り返す（短いコードを途中で割らない）。見出しはどこで折り返してもよい */
+td { overflow-wrap: break-word; }
+th { background: #e8eef2; font-weight: bold; font-size: 7.5pt; overflow-wrap: anywhere; }
+td.num { text-align: right; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+td.key { white-space: nowrap; overflow-wrap: normal; }
+.mono { font-family: "BIZ UDGothic", "MS Gothic", monospace; }
+.parent td { font-weight: bold; background: #f2f6f9; }
+.block-start td { border-top: 1.4pt solid #000; }
+.card { border: 0.8pt solid #333; padding: 6px 8px; margin: 0 0 8px; break-inside: avoid; }
+.card h3 { font-size: 10pt; margin: 0 0 4px; overflow-wrap: anywhere; }
+.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; }
+.grid div { border: 0.4pt solid #999; padding: 1px 4px; min-height: 2.2em; min-width: 0; }
+.grid span { display: block; font-size: 7pt; color: #333; }
+.grid b { display: block; font-family: "BIZ UDGothic", "MS Gothic", monospace; font-weight: normal; font-size: 9pt;
+          overflow-wrap: anywhere; }
+.group { font-size: 7.5pt; color: #333; margin: 4px 0 1px; }
+.chunk td { font-size: 7.5pt; }
+.chunk th { font-size: 6.8pt; }
+.chunk { break-before: page; }
+.chunk:first-of-type { break-before: auto; }
+.kv { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 1px 10px; }
+.kv dt { color: #333; } .kv dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.box { border: 0.6pt solid #555; min-height: 2.4em; padding: 3px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { color: #333; font-size: 8pt; margin-top: 8px; }
+ol { padding-left: 1.6em; margin: 0; } li { overflow-wrap: anywhere; }
+/* 画面では紙と同じ幅で見せる（折り返しが紙と同じになる） */
+@media screen {
+  body { background: #e5e7eb; }
+  .bar { display: flex; position: sticky; top: 0; z-index: 1; }
+  .paper { width: 210mm; min-height: 297mm; margin: 0 auto 16px; background: #fff;
+           box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+}
+/* 紙には出さない（coil-packing-tools 0.2.11 と同じく !important。後ろの規則に負けて刷られないように） */
+@media print { .bar, .hint { display: none !important; } }
+</style></head><body><div class='bar'><button onclick='window.print()'>印刷する</button><span>押すと印刷の窓が開きます（Ctrl+P と同じ）。印刷が済んだら、この窓は閉じてかまいません。</span></div><p class='hint'>印刷の窓が出ないときは <b>Ctrl+P</b>。余白は「既定」「なし」のどちらでも同じ位置に刷れます（紙の端から5mm以上内側）。<b>倍率は100%（実際のサイズ）</b>のままにしてください。網掛けも刷るときは「背景のグラフィック」に印を付けてください。</p><div class='paper'><h1>キャンセル一覧　2024/07/02〜2024/08/01</h1><p class='sub'>1行（選んでいる1件の詳細30項目）　印刷 0000/00/00 00:00</p><div class='card'><h3>1. ロットNO A000001（ロットの1/2行目）　<span class='mono'>2024/07/02 00:03:50・ロットの1/2行目・Aインプット履歴一覧_20240702.xlsx の 6 行目</span></h3><div class='group'>記録</div><div class='grid'><div><span>時間</span><b>2024/07/02</b></div><div><span>担当者</span><b>ｶﾝﾘｼｬ</b></div><div><span>端末ID</span><b>ID</b></div><div><span>キャンセル理由</span><b>ｺﾝﾎﾟｳｶ</b></div></div><div class='group'>ロット・引当</div><div class='grid'><div><span>検番</span><b>K000001</b></div><div><span>引当</span><b>40628085</b></div><div><span>検査法</span><b>M-6</b></div><div><span>引当コード</span><b>0</b></div></div><div class='group'>梱包</div><div class='grid'><div><span>梱包NO</span><b>1</b></div><div><span>梱包コード</span><b>99999</b></div><div><span>数</span><b>1</b></div><div><span>包み</span><b>0</b></div><div><span>重量</span><b>2323.0</b></div><div><span>積み合せ</span><b>—</b></div><div><span>EXケース</span><b>00001</b></div></div><div class='group'>風袋</div><div class='grid'><div><span>風袋1</span><b>0</b></div><div><span>風袋2</span><b>0</b></div><div><span>風袋3</span><b>0</b></div></div><div class='group'>厚・巾・丈</div><div class='grid'><div><span>厚1</span><b>4.514</b></div><div><span>巾1</span><b>1060.0</b></div><div><span>丈1</span><b>—</b></div><div><span>厚2</span><b>4.517</b></div><div><span>巾2</span><b>1060.0</b></div><div><span>丈2</span><b>—</b></div><div><span>厚3</span><b>—</b></div><div><span>巾3</span><b>—</b></div><div><span>丈3</span><b>—</b></div></div><div class='group'>梱包外寸</div><div class='grid'><div><span>外寸高さ</span><b>—</b></div><div><span>外寸巾</span><b>—</b></div><div><span>外寸丈</span><b>—</b></div></div></div></div>
+<script>
+(function () {
+  var room = 196 * 96 / 25.4;   // 刷れる幅(px)。紙の幅 − 両側の余白 − 控え 2mm
+  function fit() {
+    document.querySelectorAll(".paper table").forEach(function (t) {
+      t.style.zoom = "";
+      for (var i = 0; i < 3; i++) {     // 縮めると折り返しが変わるので測り直す
+        var z = parseFloat(t.style.zoom || "1");
+        var wide = t.getBoundingClientRect().width;
+        if (wide <= room) break;
+        t.style.zoom = String(z * room / wide);
+      }
+    });
+  }
+  fit();
+  window.addEventListener("load", fit);
+  window.addEventListener("beforeprint", fit);
+}());
+</script>
+
+<script>
+window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });
+</script>
+</body></html>

@@ -1,0 +1,75 @@
+<!doctype html><html lang='ja'><head><meta charset='utf-8'><title>理由付き登録　2026年10月分・端末 ID</title><style>
+@page { size: A4 landscape; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: "Yu Gothic UI", "Meiryo UI", "Meiryo", sans-serif; color: #000; font-size: 9pt; }
+.paper { padding: 6mm; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.bar { background: #153247; color: #fff; padding: 8px 14px; gap: 12px; align-items: center; font-size: 10.5pt; }
+.bar button { font: inherit; font-weight: bold; padding: 4px 18px; cursor: pointer; }
+.hint { max-width: 297mm; margin: 8px auto; color: #374151; font-size: 9.5pt; }
+h1 { font-size: 13pt; margin: 0 0 2px; }
+.sub { color: #333; margin: 0 0 8px; }
+h2 { font-size: 10.5pt; margin: 10px 0 4px; break-after: avoid; }
+table { border-collapse: collapse; width: 100%; max-width: 100%; }
+th, td { border: 0.6pt solid #555; padding: 2px 3px; text-align: left; vertical-align: top; word-break: normal; }
+/* 値は「入りきらないときだけ」折り返す（短いコードを途中で割らない）。見出しはどこで折り返してもよい */
+td { overflow-wrap: break-word; }
+th { background: #e8eef2; font-weight: bold; font-size: 7.5pt; overflow-wrap: anywhere; }
+td.num { text-align: right; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+td.key { white-space: nowrap; overflow-wrap: normal; }
+.mono { font-family: "BIZ UDGothic", "MS Gothic", monospace; }
+.parent td { font-weight: bold; background: #f2f6f9; }
+.block-start td { border-top: 1.4pt solid #000; }
+.card { border: 0.8pt solid #333; padding: 6px 8px; margin: 0 0 8px; break-inside: avoid; }
+.card h3 { font-size: 10pt; margin: 0 0 4px; overflow-wrap: anywhere; }
+.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; }
+.grid div { border: 0.4pt solid #999; padding: 1px 4px; min-height: 2.2em; min-width: 0; }
+.grid span { display: block; font-size: 7pt; color: #333; }
+.grid b { display: block; font-family: "BIZ UDGothic", "MS Gothic", monospace; font-weight: normal; font-size: 9pt;
+          overflow-wrap: anywhere; }
+.group { font-size: 7.5pt; color: #333; margin: 4px 0 1px; }
+.chunk td { font-size: 7.5pt; }
+.chunk th { font-size: 6.8pt; }
+.chunk { break-before: page; }
+.chunk:first-of-type { break-before: auto; }
+.kv { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 1px 10px; }
+.kv dt { color: #333; } .kv dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.box { border: 0.6pt solid #555; min-height: 2.4em; padding: 3px 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { color: #333; font-size: 8pt; margin-top: 8px; }
+ol { padding-left: 1.6em; margin: 0; } li { overflow-wrap: anywhere; }
+/* 画面では紙と同じ幅で見せる（折り返しが紙と同じになる） */
+@media screen {
+  body { background: #e5e7eb; }
+  .bar { display: flex; position: sticky; top: 0; z-index: 1; }
+  .paper { width: 297mm; min-height: 210mm; margin: 0 auto 16px; background: #fff;
+           box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+}
+/* 紙には出さない（coil-packing-tools 0.2.11 と同じく !important。後ろの規則に負けて刷られないように） */
+@media print { .bar, .hint { display: none !important; } }
+</style></head><body><div class='bar'><button onclick='window.print()'>印刷する</button><span>押すと印刷の窓が開きます（Ctrl+P と同じ）。印刷が済んだら、この窓は閉じてかまいません。</span></div><p class='hint'>印刷の窓が出ないときは <b>Ctrl+P</b>。余白は「既定」「なし」のどちらでも同じ位置に刷れます（紙の端から5mm以上内側）。<b>倍率は100%（実際のサイズ）</b>のままにしてください。網掛けも刷るときは「背景のグラフィック」に印を付けてください。</p><div class='paper'><h1>理由付き登録　2026年10月分・端末 ID</h1><p class='sub'>1件・1行（シートと同じ表（全部の列を区切って））　印刷 0000/00/00 00:00</p><section class='chunk'><h2>1 / 10　（B 〜 M 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>区分 [B]</th><th>検査NO [D]</th><th>形状 [E]</th><th>ロット戻し / 高さ [F]</th><th>ロット戻し / 枚数 [G]</th><th>ロット戻し / 重量 [H]</th><th>検入 / 高さ1 [I]</th><th>検入 / 山数1 [J]</th><th>検入 / 高さ2 [K]</th><th>検入 / 山数2 [L]</th><th>検入 / 高さ3 [M]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'>ﾄｳﾛｸ</td><td class='mono'>N690996</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>2 / 10　（N 〜 X 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>検入 / 山数3 [N]</th><th>ロット総重量 / 1 [O]</th><th>ロット総重量 / 2 [P]</th><th>ロット総重量 / 3 [Q]</th><th>ロット残重量 / 1 [R]</th><th>ロット残重量 / 2 [S]</th><th>ロット残重量 / 3 [T]</th><th>ロットTP / TP枚数 [U]</th><th>ロットTP / TP重量 [V]</th><th>中精度 / 枚数 [W]</th><th>ロットTP枚数 / 1 [X]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>3 / 10　（Y 〜 AI 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>ロットTP枚数 / 2 [Y]</th><th>ロットTP枚数 / 3 [Z]</th><th>ロット / 検入本数 [AA]</th><th>引当数 [AB]</th><th>引当NO [AC]</th><th>オーダー情報 / 材質 [AD]</th><th>オーダー情報 / 調質 [AE]</th><th>オーダー情報 / 板厚 [AF]</th><th>オーダー情報 / 板巾 [AG]</th><th>オーダー情報 / 板丈 [AH]</th><th>引当 / BOXNO [AI]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'>60918030</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>4 / 10　（AJ 〜 AT 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>検査法 [AJ]</th><th>梱包 / NO [AK]</th><th>引当 / コード [AL]</th><th>梱包 / 枚数 [AM]</th><th>梱包 / 数量 [AN]</th><th>梱包実績情報 / 厚１ [AO]</th><th>梱包実績情報 / 巾１ [AP]</th><th>梱包実績情報 / 丈１ [AQ]</th><th>梱包実績情報 / 厚２ [AR]</th><th>梱包実績情報 / 巾２ [AS]</th><th>梱包実績情報 / 丈２ [AT]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'>S</td><td class='mono'>1</td><td class='mono'>0</td><td class='mono'>1</td><td class='mono'>6058.0</td><td class='mono'>0.297</td><td class='mono'>1260.0</td><td class='mono'>0.0</td><td class='mono'>0.302</td><td class='mono'>1260.000</td><td class='mono'>0.0</td></tr></tbody></table></section><section class='chunk'><h2>5 / 10　（AU 〜 BE 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>梱包実績情報 / 厚３ [AU]</th><th>梱包実績情報 / 巾３ [AV]</th><th>梱包実績情報 / 丈３ [AW]</th><th>包みＢＯＸ：1 / 枚数 [AX]</th><th>包みＢＯＸ：1 / 数量 [AY]</th><th>包みＢＯＸ：2 / 枚数 [AZ]</th><th>包みＢＯＸ：2 / 数量 [BA]</th><th>包みＢＯＸ：3 / 枚数 [BB]</th><th>包みＢＯＸ：3 / 数量 [BC]</th><th>重量ＢＯＸ：1 / 総重量 [BD]</th><th>重量ＢＯＸ：1 / 残重量 [BE]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'>0</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'>6574</td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>6 / 10　（BF 〜 BP 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>重量ＢＯＸ：2 / 総重量 [BF]</th><th>重量ＢＯＸ：2 / 残重量 [BG]</th><th>重量ＢＯＸ：3 / 総重量 [BH]</th><th>重量ＢＯＸ：3 / 残重量 [BI]</th><th>梱包TP / 1 [BJ]</th><th>梱包TP / 2 [BK]</th><th>梱包TP / 3 [BL]</th><th>正味 / 重量 [BM]</th><th>風袋 / 重量 [BN]</th><th>梱包 / コード [BO]</th><th>EX / ｹ-ｽNo [BP]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'>99999</td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>7 / 10　（BQ 〜 CA 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>EX風袋 / 1 [BQ]</th><th>EX風袋 / 2 [BR]</th><th>EX風袋 / 3 [BS]</th><th>EXグロス重量 [BT]</th><th>積み合わせ / コード [BU]</th><th>積み合わせ / 相手梱包NO [BV]</th><th>コイル / 長さ [BW]</th><th>コイル / 内径 [BX]</th><th>コイル / 肉厚 [BY]</th><th>コイル / 本数 [BZ]</th><th>コイル / 巻数 [CA]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'>0</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>8 / 10　（CB 〜 CL 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>梱包外寸 / 厚 [CB]</th><th>梱包外寸 / 巾 [CC]</th><th>梱包外寸 / 丈 [CD]</th><th>不良 / コード [CE]</th><th>BOX:1 / 枚数 [CF]</th><th>BOX:1 / 高さ [CG]</th><th>BOX:2 / 枚数 [CH]</th><th>BOX:2 / 高さ [CI]</th><th>BOX:3 / 枚数 [CJ]</th><th>BOX:3 / 高さ [CK]</th><th>BOX:4 / 枚数 [CL]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>9 / 10　（CM 〜 CW 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>BOX:4 / 高さ [CM]</th><th>BOX:5 / 枚数 [CN]</th><th>BOX:5 / 高さ [CO]</th><th>BOX:6 / 枚数 [CP]</th><th>BOX:6 / 高さ [CQ]</th><th>BOX:7 / 枚数 [CR]</th><th>BOX:7 / 高さ [CS]</th><th>BOX:8 / 枚数 [CT]</th><th>BOX:8 / 高さ [CU]</th><th>BOX:9 / 枚数 [CV]</th><th>BOX:9 / 高さ [CW]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td><td class='mono'></td></tr></tbody></table></section><section class='chunk'><h2>10 / 10　（CX 〜 DB 列）</h2><table><thead><tr><th class=key>ロットNO [C]</th><th class=key>修正日付 / 年月日 [DC]</th><th class=key>修正日付 / 時分秒 [DD]</th><th>BOX:10 / 枚数 [CX]</th><th>BOX:10 / 高さ [CY]</th><th>端末ID [CZ]</th><th>担当者 [DA]</th><th>キャンセル / 理由 [DB]</th></tr></thead><tbody><tr><td class='key mono'>L7033R0</td><td class='key mono'>2026/10/01</td><td class='key mono'>02:32:11</td><td class='mono'></td><td class='mono'></td><td class='mono'>ID</td><td class='mono'>ｶﾘﾒｲ ﾀﾛｳ</td><td class='mono'>ｺﾝﾎﾟｳｶ</td></tr></tbody></table></section></div>
+<script>
+(function () {
+  var room = 283 * 96 / 25.4;   // 刷れる幅(px)。紙の幅 − 両側の余白 − 控え 2mm
+  function fit() {
+    document.querySelectorAll(".paper table").forEach(function (t) {
+      t.style.zoom = "";
+      for (var i = 0; i < 3; i++) {     // 縮めると折り返しが変わるので測り直す
+        var z = parseFloat(t.style.zoom || "1");
+        var wide = t.getBoundingClientRect().width;
+        if (wide <= room) break;
+        t.style.zoom = String(z * room / wide);
+      }
+    });
+  }
+  fit();
+  window.addEventListener("load", fit);
+  window.addEventListener("beforeprint", fit);
+}());
+</script>
+
+<script>
+window.addEventListener("load", function () { setTimeout(function () { window.print(); }, 400); });
+</script>
+</body></html>
