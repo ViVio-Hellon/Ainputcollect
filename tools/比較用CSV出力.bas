@@ -1,7 +1,7 @@
 Attribute VB_Name = "比較用CSV出力"
 Option Explicit
 ' ===================================================================
-'  アイカス実績照会（Python 版）との突き合わせ用
+'  アイカス実績照会との突き合わせ用
 '
 '  アイカス実績.xlsm に取り込んで使う（VBE の［ファイル］→［ファイルのインポート］）。
 '  取込（と摘出）をしたあとで、マクロ「比較用CSV出力」を実行すると、
@@ -10,7 +10,7 @@ Option Explicit
 '      比較用_格納.csv   … 格納シート（1～2行目が見出し、3行目から）
 '      比較用_摘出.csv   … 摘出シート（同上。摘出したロットのもの）
 '
-'  書き出した CSV を tools/compare_with_vba.py に渡すと、Python 版と1セルずつ比べる。
+'  書き出した CSV を AinputCollect.exe --compare-vba に渡すと、このツールと1セルずつ比べる。
 '  シートの値（.Value）をそのまま書く。日付・時刻の値は yyyy/mm/dd・hh:mm:ss にする。
 '
 '  --- keep this file in CP932 (Shift-JIS) with CRLF line endings ---
