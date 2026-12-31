@@ -1,4 +1,4 @@
-//! 見本（前の Python 版の答え 1843件）と、1件ずつ比べる。
+//! 見本（前の Python 版の答え 1833件）と、1件ずつ比べる。
 //! 見本は `tests/golden/`（作り物のデータだけ）。**合わないときは、見本ではなくこちらを直す。**
 use ainput_core::fail::{Fail, Res};
 use ainput_core::xlsx::{self, Cell, XlsxFail};

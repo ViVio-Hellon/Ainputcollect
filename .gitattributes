@@ -1,3 +1,6 @@
+# exe に埋め込む画面・紙のひな形は、どの PC で作っても LF にする（Windows の git が CRLF に変えると紙の中身が変わる）
+* text=auto eol=lf
+
 # 起動ファイルは CP932（Shift-JIS）+ CRLF で保存する。
 #   .bat … cmd.exe がコンソールのコードページ（932）で読む
 #   .vbs … WSH がシステム ANSI コードページ（932）で読む
