@@ -17,6 +17,12 @@ pub fn handle(body: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&answer).unwrap_or_default()
 }
 
+/// 途中で止めてはいけない頼みか（ファイルを書くもの）
+pub fn must_finish(body: &[u8]) -> bool {
+    let call = serde_json::from_slice::<Value>(body).map(|q| py::text(&q["call"])).unwrap_or_default();
+    ["export", "print", "save"].iter().any(|k| call.starts_with(k))
+}
+
 fn fail_json(e: &Fail) -> Value {
     match e {
         Fail::Refused(r) => json!({"ok": false, "kind": "refused", "message": r.message, "code": r.code, "field": r.field, "extra": r.extra}),

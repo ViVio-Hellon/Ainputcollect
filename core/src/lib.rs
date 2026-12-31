@@ -37,4 +37,5 @@ pub mod shell_open;
 pub mod source_files;
 pub mod state;
 pub mod terminals;
+pub mod web;
 pub mod xlsx;
