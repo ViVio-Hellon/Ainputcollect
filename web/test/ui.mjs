@@ -1,14 +1,11 @@
 // 画面を実際に動かし、前の tkinter 版の窓に出ていた言葉（core/tests/golden/ui_texts.json。45場面）と比べる。
 //   cargo build --example dev_server（core で）→ node web/test/ui.mjs [写真の置き場]
-import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
+//   本物の窓で: AINPUT_EXE=…AinputCollect.exe（Windows）
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-const { chromium } = createRequire(import.meta.url)("playwright");
+import { call, exe, open, root } from "./open.mjs";
 
-const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const golden = JSON.parse(readFileSync(join(root, "core/tests/golden/ui_texts.json")));
 const source = join(root, "core/tests/golden/fixtures/terminals");
 const shots = process.argv[2];
@@ -16,25 +13,23 @@ if (shots) mkdirSync(shots, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), "ui"));
 mkdirSync(join(tmp, "master"));
 cpSync(join(root, "config/端末IDマスタ.csv"), join(tmp, "master/端末IDマスタ.csv"));
-const server = spawn(join(root, "core/target/debug/examples/dev_server"), [], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env,
-  AINPUT_LOCAL_DIR: `${tmp}/local`, AINPUT_EXPORT_DIR: `${tmp}/export`, AINPUT_MASTER_DIR: `${tmp}/master`, AINPUT_SHARED_DIR: `${tmp}/shared`,
-  AINPUT_LOG_DIR: `${tmp}/logs`, AINPUT_OPEN_LOG: `${tmp}/opened.txt`, AINPUT_SOURCE_DIR: source, AINPUT_APP_ROOT: root, COMPUTERNAME: "PC-TEST" } });
-const url = await new Promise((f) => server.stdout.once("data", (d) => f(String(d).trim())));
+const at = (name) => join(tmp, name);
+const env = { AINPUT_LOCAL_DIR: at("local"), AINPUT_EXPORT_DIR: at("export"), AINPUT_MASTER_DIR: at("master"), AINPUT_SHARED_DIR: at("shared"),
+  AINPUT_LOG_DIR: at("logs"), AINPUT_OPEN_LOG: at("opened.txt"), AINPUT_SOURCE_DIR: source, AINPUT_APP_ROOT: root, COMPUTERNAME: "PC-TEST", AINPUT_QUIET: "1" };
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
-await page.addInitScript(() => {
+const { page, go, ready, ended, stop } = await open(env, () => { // 見本と同じ 2024/07/20 にする
   const Real = Date, shift = new Real(2024, 6, 20, 12).getTime() - Real.now();
   window.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.now() + shift); } };
-  window.native = [];
-  window.__TAURI__ = { core: { invoke: async (name, args) => { window.native.push([name, args]); return window.nativeAnswer ?? null; } } };
 });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text() + m.location().url)) errors.push(m.text()); });
 
 const version = /version = "(.+?)"/.exec(readFileSync(join(root, "core/Cargo.toml")))[1];
-const norm = (t) => t.replaceAll("\u00a0", " ").replaceAll(source, "<元>").replaceAll(tmp, "<TMP>").replaceAll(version, "<版>")
+// 場所の書き方（\\ と /）と、この PC の既定の場所は、比べる前にそろえる
+const slash = (t) => t.replaceAll("\\", "/");
+const norm = (t) => slash(t.replaceAll("\u00a0", " ")).replaceAll(slash(source), "<元>").replaceAll(slash(tmp), "<TMP>")
+  .replaceAll(slash(root), "<本体>").replaceAll(slash(homedir()), "<自分>").replaceAll("/home/user/Ainputcollect", "<本体>").replaceAll("/root/", "<自分>/").replaceAll("<自分>/Documents/", "<自分>/").replaceAll(version, "<版>")
   .replace(/[EROIWC]\d{4}-\d{4}-[0-9A-Z]{3}/g, "<番号>").replace(/取込 \d{4}\/\d\d\/\d\d \d\d:\d\d/g, "取込 <時刻>")
   .replace(/_\d{8}-\d{6}(_\d+)?\.(csv|html)/g, "_STAMP.$2");
 const deep = (v) => (typeof v === "string" ? norm(v) : Array.isArray(v) ? v.map(deep) : v);
@@ -77,9 +72,9 @@ async function step(name, { scope = "app", ignore = () => false } = {}) {
   const want = golden.find((g) => g.step === name);
   const got = deep(await collect(scope));
   const key = (x) => JSON.stringify(x);
-  const rest = want.texts.filter((x) => !ignore(x)).map(key), extra = [];
+  const rest = deep(want.texts).filter((x) => !ignore(x)).map(key), extra = [];
   for (const g of got.filter((x) => !ignore(x)).map(key)) { const i = rest.indexOf(g); if (i >= 0) rest.splice(i, 1); else extra.push(g); }
-  const talk = key(want.said) === key(said);
+  const talk = key(deep(want.said)) === key(said);
   count++;
   if (rest.length || extra.length || !talk) {
     bad++;
@@ -102,7 +97,14 @@ const terminal = (i) => page.locator(".filter select").selectOption({ index: i }
 const row = (host, i) => page.locator(`${host} .tr`).nth(i);
 
 try {
-  await page.goto(url);
+  await go();
+  await page.waitForFunction(() => window.AINPUT?.view);
+  await page.evaluate(() => { // 押したものを控え、フォルダー選びだけ代わりに答える
+    const real = AINPUT.native;
+    window.native = [];
+    AINPUT.native = async (name, args) => { window.native.push([name, args]); return name === "pick_folder" ? window.nativeAnswer ?? null : real(name, args); };
+  });
+  if (exe) must(ready.app_id === "nlm.ainput-collect" && ready.mode === "desktop" && !ready.reused, "ready の形");
   await each("before");
   await tab("imports");
   await dates.nth(0).fill("2024/07/01");
@@ -188,6 +190,7 @@ try {
   const state = () => JSON.parse(readFileSync(join(tmp, "local/runtime/state.json"))).state;
   await page.waitForTimeout(400);
   must(state() === "busy", "直しかけの間は、止める頼みを断れる（busy）");
+  if (exe) { const r = call(["--stop"], env); must(r.code === 3, `直しかけの間の --stop は 3: ${r.code} ${r.out}`); }
   await press("保存");
   await answer();
   await step("master_saved");
@@ -207,10 +210,10 @@ try {
   await answer("はい");
   await answer();
   await step("settings_saved");
-  await page.evaluate((v) => { window.nativeAnswer = v; }, `${tmp}/export`);
+  await page.evaluate((v) => { window.nativeAnswer = v; }, at("export"));
   await press("参照…").catch(() => page.locator(".place button", { hasText: "参照…" }).nth(1).click());
   await settle();
-  must((await places.nth(1).inputValue()) === `${tmp}/export`, "参照… で選んだ場所が欄に入る");
+  must((await places.nth(1).inputValue()) === at("export"), "参照… で選んだ場所が欄に入る");
   await places.nth(1).fill("");
 
   // 思わぬエラー → 番号 → ログ → なぜなぜ
@@ -264,17 +267,17 @@ try {
   await row("#app .wide:visible", 0).click();
   await page.keyboard.press("Control+ArrowLeft");
   must((await page.locator("#app .wide:visible .row").textContent()).includes("8 / 9"), "Ctrl+← で列の組が替わる");
-  await press("終了");
-  await settle();
-  must((await page.evaluate(() => native.at(-1))).join() === "quit,[object Object]", "終了を頼む");
   must(!errors.length, `画面のエラー: ${errors}`);
+  await press("終了").catch(() => {}); // 本物の窓は、押した返事の前に閉じることがある
+  if (exe) must((await ended()) === 0, "「終了」で終わる（終了コード 0）");
+  else await settle();
+  if (!exe) must((await page.evaluate(() => native.at(-1)[0])) === "quit", "終了を頼む");
 } catch (e) {
   bad++;
   console.log("止まりました:", e.message);
-  if (shots) await page.screenshot({ path: join(shots, "stopped.png") });
+  if (shots) await page.screenshot({ path: join(shots, "stopped.png") }).catch(() => {});
 }
-await browser.close();
-server.kill();
-rmSync(tmp, { recursive: true, force: true });
+await stop();
+rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 console.log(`${count} 場面・違い ${bad}`);
 process.exit(bad || count !== golden.length ? 1 : 0);

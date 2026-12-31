@@ -1,0 +1,29 @@
+# アイカス実績照会の exe（1つ）。業務の処理は ../core、画面は ../web。Python もラインPC への追加の部品も要らない。
+[package]
+name = "ainput-collect"
+version = "3.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "AinputCollect"
+path = "src/main.rs"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+ainput-core = { path = "../core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

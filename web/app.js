@@ -172,7 +172,7 @@ class App {
       this.closing = false;
       return;
     }
-    await native("quit", { reason: busy.length ? `窓を閉じた（${what}を中断）` : "窓を閉じた" });
+    await this.native("quit", { reason: busy.length ? `窓を閉じた（${what}を中断）` : "窓を閉じた" });
   }
 }
 

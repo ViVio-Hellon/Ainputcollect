@@ -1,0 +1,82 @@
+# AinputCollect.exe を Windows で作って確かめる（製品には Python を使わない。Python は「前の版からの引き継ぎ」の試験だけ）
+#   1. 中身（core）の試験: 前の Python 版の答え（見本）と全件一致・起動ファイルの約束・Store 版からの引き写し
+#   2. 契約: 標準出力、Start.vbs と ×、contract_check.ps1（窓だけのツールなので SKIP は「別モードの起動」1件だけ許す）
+#   3. 本物の窓の操作: 45場面の言葉が前の窓と同じ
+#   4. 引き継ぎ: ブランチ before-rust（Python 版）が残したデータを、Python の無い PATH で起動して読む
+# 利用枠を使うので、push ごとではなく区切りで流す（手で起動するか、コミットの題に [windows] と書く）
+name: windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+
+jobs:
+  exe:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[windows]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: before-rust
+          path: old
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            src-tauri
+      - name: 中身の試験（core）
+        working-directory: core
+        run: cargo test -- --test-threads=1
+      - name: exe を作る
+        working-directory: src-tauri
+        run: cargo build --release
+      # run: の中は英数字だけ（Actions の一時スクリプトは BOM が無く、日本語が化ける）
+      - name: 配る形に並べる
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src-tauri/target/release/AinputCollect.exe, *.bat, Start.vbs dist/
+          Copy-Item config dist/ -Recurse
+      - name: 標準出力がパイプと bat で取れる（契約 2・8）
+        shell: powershell
+        env: { AINPUT_QUIET: "1" }
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/stdout_probe.ps1 -Dir dist
+      - name: Start.vbs で開き、× で閉じる・ポートを開かない
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/close_probe.ps1 -Dir dist
+      - name: 連携契約 v1 の確認
+        shell: powershell
+        env: { AINPUT_QUIET: "1" }
+        run: |
+          [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File contract/contract_check.ps1 -Exe dist/AinputCollect.exe -AppId nlm.ainput-collect -Modes desktop
+          $code = $LASTEXITCODE
+          $out
+          if ($code -ne 0) { exit $code }
+          $mark = '[' + (-join [char[]](0x78BA, 0x304B, 0x3081, 0x3066, 0x3044, 0x306A, 0x3044)) + ']'
+          $skip = @($out | Where-Object { "$_".Contains($mark) }).Count
+          Write-Host "skipped: $skip (allowed: 1)"
+          if ($skip -ne 1) { exit 1 }
+      - name: Playwright（試験だけ）
+        shell: bash
+        run: npm install --no-save --no-package-lock playwright
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: 本物の窓の操作（45場面）
+        shell: bash
+        env: { AINPUT_EXE: "${{ github.workspace }}/dist/AinputCollect.exe" }
+        run: node web/test/dates.mjs && node web/test/ui.mjs shots
+      - name: 前の版からの引き継ぎ・Python の無い起動
+        shell: bash
+        env: { AINPUT_EXE: "${{ github.workspace }}/dist/AinputCollect.exe", AINPUT_OLD: "${{ github.workspace }}/old" }
+        run: node web/test/handover.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AinputCollect-windows
+          path: |
+            dist/
+            shots/

@@ -28,6 +28,7 @@ pub fn check_local_area() -> Result<(), String> {
 /// 起動を始めた（錠を握ったあと）。前回が正しく終わっていなければ、それも残す
 pub fn startup() {
     let _ = BOOT.set(Instant::now());
+    crate::legacy::take_over();
     logging::cleanup_old_logs();
     logging::info("launcher", format!("起動を始めます（{} {} / {}）", app_config::DISPLAY_NAME, app_config::version_label(),
                                       app_config::app_root().display()));
