@@ -13,6 +13,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), "ui"));
 mkdirSync(join(tmp, "master"));
 cpSync(join(root, "config/端末IDマスタ.csv"), join(tmp, "master/端末IDマスタ.csv"));
+// 見本を取った PC には、CSV の既定の保存先がもうあった。同じ状態から始める
+mkdirSync(join(homedir(), process.platform === "win32" ? "Documents" : "", "アイカス実績照会"), { recursive: true });
 const at = (name) => join(tmp, name);
 const env = { AINPUT_LOCAL_DIR: at("local"), AINPUT_EXPORT_DIR: at("export"), AINPUT_MASTER_DIR: at("master"), AINPUT_SHARED_DIR: at("shared"),
   AINPUT_LOG_DIR: at("logs"), AINPUT_OPEN_LOG: at("opened.txt"), AINPUT_SOURCE_DIR: source, AINPUT_APP_ROOT: root, COMPUTERNAME: "PC-TEST", AINPUT_QUIET: "1" };
