@@ -66,7 +66,8 @@ async function answer(want = "OK") {
   said.push([{ info: "showinfo", warning: "showwarning", question: "askyesno" }[kind], await w.locator(".wbar b").textContent(), norm(await w.locator("p").textContent())]);
   await w.getByRole("button", { name: want, exact: true }).click();
 }
-const settle = async () => { await page.waitForLoadState("networkidle"); await page.waitForTimeout(150); };
+// 「確かめる」は、届かない共有フォルダーだと数秒かかる。終わってから読む
+const settle = async () => { await page.waitForFunction(() => !window.AINPUT?.settings?.busy).catch(() => {}); await page.waitForLoadState("networkidle"); await page.waitForTimeout(150); };
 async function step(name, { scope = "app", ignore = () => false } = {}) {
   await settle();
   const want = golden.find((g) => g.step === name);
