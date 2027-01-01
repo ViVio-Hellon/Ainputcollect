@@ -177,7 +177,7 @@ try {
   await press("全部の端末に戻す");
   await tab("terminals");
   await press("端末IDマスタを直す");
-  await step("master", { ignore: (x) => x[1] === "全部の端末に戻しました" });
+  await step("master");
 
   const id = page.locator(".form input").nth(0), line = page.locator(".form input").nth(1);
   // 見本は「選んだあとの欄」が Tk の都合で空のまま断られた場面。ここでは同じ断りを、空の欄で確かめる

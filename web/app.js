@@ -127,8 +127,9 @@ class App {
     this.terminal = terminal;
     send("remember", { text: `端末ID: ${terminal || "全部"}` });
     this.paintFilter();
-    await Promise.all([this.terminals, this.cancels, this.reasoned, this.sheet, this.lot].map((t) => t.refresh(this.view)));
+    // 描き直しを待たずに出す（待つと、そのあいだに押した次の操作の知らせを上書きする）
     this.say(terminal ? `${this.terminalText(terminal)} の行だけにしました` : "全部の端末に戻しました");
+    await Promise.all([this.terminals, this.cancels, this.reasoned, this.sheet, this.lot].map((t) => t.refresh(this.view)));
   }
 
   // -- 状態 ----------------------------------------------------------------
